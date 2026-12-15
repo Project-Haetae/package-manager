@@ -1,27 +1,36 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Haetae;
 
 namespace HaetaePm.App
 {
-    /// <summary>Small helpers for building the screens in code.</summary>
+    /// <summary>Colours and small building blocks for the screens, built in code.</summary>
     static class Ui
     {
-        public static readonly IBrush Ink = Brush.Parse("#E6E8EA");
-        public static readonly IBrush Sub = Brush.Parse("#8D949C");
-        public static readonly IBrush Line = Brush.Parse("#33383E");
-        public static readonly IBrush Panel = Brush.Parse("#181A1D");
-        public static readonly IBrush Good = Brush.Parse("#4CB782");
+        // Haetae's own dark palette (same values as the inspection window in Unity)
+        public static readonly IBrush Bg = Brush.Parse("#262626");
+        public static readonly IBrush Side = Brush.Parse("#1E1E1E");
+        public static readonly IBrush Line = Brush.Parse("#3A3A3A");
+        public static readonly IBrush Ink = Brush.Parse("#E8E8E8");
+        public static readonly IBrush Sub = Brush.Parse("#9A9A9A");
+        public static readonly IBrush Faint = Brush.Parse("#6E6E6E");
+        public static readonly IBrush Shade = Brush.Parse("#2F2F2F");
+        public static readonly IBrush Selected = Brush.Parse("#2D3A33");
+        public static readonly IBrush Good = Brush.Parse("#43C383");
+        public static readonly IBrush Warn = Brush.Parse("#F2AE3D");
+        public static readonly IBrush WarnSoft = Brush.Parse("#3A3122");
 
         public static IBrush SevBrush(Severity s) => s switch
         {
-            Severity.High => Brush.Parse("#E5534B"),
-            Severity.Medium => Brush.Parse("#E0A030"),
-            Severity.Low => Brush.Parse("#6B727B"),
+            Severity.High => Brush.Parse("#F06A6A"),
+            Severity.Medium => Warn,
+            Severity.Low => Brush.Parse("#5F6670"),
             _ => Good,
         };
 
@@ -43,17 +52,56 @@ namespace HaetaePm.App
             return t;
         }
 
-        public static Border Chip(Severity s) => new Border
+        public static Button Button(string text, string cls = null)
         {
-            Background = SevBrush(s), CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 1), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = SevWord(s), FontSize = 11, FontWeight = FontWeight.Bold, Foreground = s == Severity.Info ? Brushes.Black : Brushes.White },
+            var b = new Button { Content = text, VerticalAlignment = VerticalAlignment.Center };
+            if (cls != null) foreach (var c in cls.Split(' ')) b.Classes.Add(c);
+            return b;
+        }
+
+        /// <summary>A flat button around any content, with a name screen readers can say.</summary>
+        public static Button Plain(Control content, string name, string cls = null)
+        {
+            var b = new Button { Content = content };
+            b.Classes.Add("plain");
+            if (cls != null) foreach (var c in cls.Split(' ')) b.Classes.Add(c);
+            Avalonia.Automation.AutomationProperties.SetName(b, name);
+            return b;
+        }
+
+        /// <summary>Haetae's severity chip: a small block with the word, corner radius 3.</summary>
+        public static Border Chip(Severity s) => Chip(SevWord(s), SevBrush(s), s == Severity.Info ? Brushes.Black : Brushes.White);
+
+        public static Border Chip(string text, IBrush bg, IBrush fg) => new Border
+        {
+            Background = bg, CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 1), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeight.Bold, Foreground = fg },
         };
 
-        public static Button Button(string text, bool primary = false)
+        /// <summary>The Project Haetae mark (same paths as the editor and the README).</summary>
+        public static Control Logo(double size, IBrush brush, double stroke = 5)
         {
-            var b = new Button { Content = text, Padding = new Thickness(12, 4), VerticalAlignment = VerticalAlignment.Center };
-            if (primary) b.Classes.Add("primary");
-            return b;
+            var canvas = new Canvas { Width = 100, Height = 100 };
+            foreach (var p in Haetae.Logo.Figure)
+                canvas.Children.Add(new Path { Data = Geometry.Parse(p), Stroke = brush, StrokeThickness = stroke, StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round });
+            return new Viewbox { Width = size, Height = size, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        public static string Ago(DateTime? utc)
+        {
+            if (utc == null) return "알 수 없음";
+            var d = DateTime.UtcNow - utc.Value;
+            if (d.TotalMinutes < 2) return "방금";
+            if (d.TotalHours < 1) return (int)d.TotalMinutes + "분 전";
+            if (d.TotalDays < 1) return (int)d.TotalHours + "시간 전";
+            if (d.TotalDays < 60) return (int)d.TotalDays + "일 전";
+            return utc.Value.ToLocalTime().ToString("yyyy-MM-dd");
+        }
+
+        public static string Host(string url)
+        {
+            Uri u;
+            return Uri.TryCreate(url ?? "", UriKind.Absolute, out u) ? u.IdnHost : "";
         }
 
         // What a capability is, in a few words (same words as Haetae's summary).

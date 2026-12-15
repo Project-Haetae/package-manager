@@ -28,13 +28,16 @@ namespace HaetaePm
     public static class Planner
     {
         public static Plan ForInstall(Catalog cat, ProjectState proj, string name, SemVer exact = null, bool prerelease = false)
+            => ForInstall(cat, proj, new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = exact }, prerelease);
+
+        /// <summary>Several packages at once ("모두 업데이트"). A null version means the newest that fits.</summary>
+        public static Plan ForInstall(Catalog cat, ProjectState proj, IDictionary<string, SemVer> targets, bool prerelease = false)
         {
-            var plan = new Plan { Target = name };
+            var plan = new Plan { Target = targets.Keys.FirstOrDefault() };
             var chosen = new Dictionary<string, PackageVersion>(StringComparer.Ordinal);
             var why = new Dictionary<string, string>(StringComparer.Ordinal);
             var queue = new Queue<string>();
-            queue.Enqueue(name);
-            why[name] = "선택한 패키지";
+            foreach (var t in targets.Keys) { queue.Enqueue(t); why[t] = "선택한 패키지"; }
             var failed = new HashSet<string>(StringComparer.Ordinal);
 
             for (int guard = 0; queue.Count > 0 && guard < 500; guard++)
@@ -42,7 +45,8 @@ namespace HaetaePm
                 var n = queue.Dequeue();
                 var ranges = Constraints(proj, chosen, n, plan);
                 PackageVersion pick;
-                if (n == name && exact != null)
+                SemVer exact;
+                if (targets.TryGetValue(n, out exact) && exact != null)
                 {
                     pick = cat.Find(n, exact);
                     if (pick == null) { plan.Errors.Add(n + " " + exact + " 버전을 저장소에서 찾지 못했습니다."); continue; }
@@ -52,7 +56,7 @@ namespace HaetaePm
                 else
                 {
                     InstalledPackage have;
-                    if (n != name && !chosen.ContainsKey(n) && proj.Installed.TryGetValue(n, out have) && have.Version != null && !have.MissingFolder
+                    if (!targets.ContainsKey(n) && !chosen.ContainsKey(n) && proj.Installed.TryGetValue(n, out have) && have.Version != null && !have.MissingFolder
                         && ranges.All(r => r.Range.Satisfies(have.Version)))
                         continue;   // what is installed already fits
                     var versions = cat.Versions(n);
@@ -99,13 +103,14 @@ namespace HaetaePm
                 foreach (var d in chosen[n].Deps.Keys) Visit(d, depth + 1);
                 InstalledPackage have;
                 proj.Installed.TryGetValue(n, out have);
-                plan.Steps.Add(new PlanStep { Package = chosen[n], Replaces = have, Direct = n == name || (have?.Direct ?? false), Why = why.TryGetValue(n, out var w) ? w : "" });
+                plan.Steps.Add(new PlanStep { Package = chosen[n], Replaces = have, Direct = targets.ContainsKey(n) || (have?.Direct ?? false), Why = why.TryGetValue(n, out var w) ? w : "" });
             }
             foreach (var n in chosen.Keys.ToList()) Visit(n, 0);
-            // the asked-for package last
-            var t = plan.Steps.FirstOrDefault(s => s.Package.Name == name);
-            if (t != null) { plan.Steps.Remove(t); plan.Steps.Add(t); }
-            plan.Steps.RemoveAll(s => s.Replaces != null && s.Replaces.Version != null && !s.Replaces.MissingFolder && s.Replaces.Version.Equals(s.Package.Version) && s.Package.Name != name);
+            // the asked-for packages last, in dependency order among themselves
+            var asked = plan.Steps.Where(s => targets.ContainsKey(s.Package.Name)).ToList();
+            plan.Steps.RemoveAll(s => targets.ContainsKey(s.Package.Name));
+            plan.Steps.AddRange(asked);
+            plan.Steps.RemoveAll(s => s.Replaces != null && s.Replaces.Version != null && !s.Replaces.MissingFolder && s.Replaces.Version.Equals(s.Package.Version) && !targets.ContainsKey(s.Package.Name));
 
             foreach (var s in plan.Steps)
             {

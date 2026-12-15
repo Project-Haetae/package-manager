@@ -39,6 +39,7 @@ static class Program
             Run("Unity open: refuse", UnityOpen);
             Run("remove: backup and manifest", Remove);
             Run("official SDK: no checkbox, still 위험", OfficialExempt);
+            Run("plan: update several at once", PlanMany);
         }
         finally
         {
@@ -420,6 +421,17 @@ static class Program
             Throws(() => Installer.Apply(proj, plan, files, Opts(f)), "refused while open", "Unity");
         }
         Ok(!ProjectState.Load(path).UnityOpen(), "closed lock is not open");
+    }
+
+    static void PlanMany()
+    {
+        var f = Standard();
+        f.Add("com.test.a", "1.1.0", Pkg("com.test.a", "1.1.0", "{\"com.test.b\":\"1.1.0\"}"), "{\"com.test.b\":\"1.1.0\"}");
+        var proj = ProjectState.Load(NewProject(installed: new[] { ("com.test.b", "1.0.0", (string)null), ("com.test.a", "1.0.0", "{\"com.test.b\":\"1.0.0\"}") }));
+        var plan = Planner.ForInstall(f.Catalog(), proj, new Dictionary<string, SemVer> { ["com.test.a"] = null, ["com.test.b"] = null });
+        Ok(plan.Ok, "ok: " + string.Join("; ", plan.Errors));
+        Ok(plan.Steps.Count == 2 && plan.Steps[0].Package.ToString() == "com.test.b 1.1.0" && plan.Steps[1].Package.ToString() == "com.test.a 1.1.0", "b then a, both newest: " + string.Join(", ", plan.Steps.Select(s => s.Package)));
+        Ok(plan.Steps.All(s => s.Direct), "both asked for");
     }
 
     static void OfficialExempt()

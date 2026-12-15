@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -13,239 +16,586 @@ namespace HaetaePm.App
 {
     sealed class MainWindow : Window
     {
+        enum Page { Installed, Add, Repos }
+
         readonly AppPaths paths = Program.Paths;
         Catalog cat = new Catalog();
         List<ProjectState> projects = new List<ProjectState>();
         ProjectState current;
+        Page page = Page.Installed;
+        string expanded;          // the package row showing its details
+        int addShown = 40;        // how many search results are shown
+        bool busy, loaded;
 
-        readonly ListBox projectList = new ListBox { Background = Brushes.Transparent };
-        readonly StackPanel installedPanel = new StackPanel { Spacing = 1 };
-        readonly StackPanel availablePanel = new StackPanel { Spacing = 1 };
-        readonly TextBlock projTitle = Ui.Text("", size: 20, bold: true);
-        readonly TextBlock projPath = Ui.Text("", "sub");
-        readonly TextBlock banner = Ui.Text("", fg: Ui.SevBrush(Haetae.Severity.Medium), wrap: true);
-        readonly TextBlock status = Ui.Text("", "sub");
-        readonly TextBox search = new TextBox { Watermark = "이름으로 찾기", Width = 260, HorizontalAlignment = HorizontalAlignment.Left };
-        readonly Button refresh = Ui.Button("목록 새로 고침");
-        readonly Button addProject = Ui.Button("프로젝트 추가…");
-        bool busy;
         readonly Overlay overlay;
+        readonly StackPanel sideProjects = new StackPanel { Spacing = 2 };
+        readonly Button reposNav = Ui.Plain(null, "저장소");
+        readonly Border main = new Border();
+        readonly StackPanel list = new StackPanel();
+        readonly TextBlock resultCount = Ui.Text("", "faint");
+        readonly TextBox search = new TextBox { Watermark = "패키지 이름이나 제작자로 찾기  (Ctrl+F)", Classes = { "search" } };
+        readonly TextBlock status = Ui.Text("", "sub");
 
         public MainWindow()
         {
-            Title = "Haetae 패키지 매니저 (실험)";
+            Title = "Haetae 패키지 매니저";
+            Width = 1240; Height = 800; MinWidth = 960; MinHeight = 560;
             overlay = new Overlay(() => ClientSize.Height);
-            Width = 1180; Height = 760; MinWidth = 900; MinHeight = 520;
 
-            var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(18, 12) };
-            var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            name.Children.Add(Ui.Text("Haetae 패키지 매니저", size: 16, bold: true));
-            name.Children.Add(Ui.Text("실험", "sub"));
-            top.Children.Add(name);
-            var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            tools.Children.Add(refresh);
-            tools.Children.Add(addProject);
-            Grid.SetColumn(tools, 1);
-            top.Children.Add(tools);
+            // sidebar: brand, projects, repositories
+            var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(16, 16, 16, 18) };
+            brand.Children.Add(Ui.Logo(26, Ui.Ink, 5.5));
+            var names = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            names.Children.Add(Ui.Text("Haetae 패키지 매니저", bold: true));
+            names.Children.Add(Ui.Text("실험 기능", "faint"));
+            brand.Children.Add(names);
 
-            var right = new StackPanel { Spacing = 6, Margin = new Thickness(26, 18, 26, 26) };
-            right.Children.Add(projTitle);
-            right.Children.Add(projPath);
-            right.Children.Add(banner);
-            right.Children.Add(Section("설치된 패키지"));
-            right.Children.Add(installedPanel);
-            var addHead = Section("추가할 수 있는 패키지");
-            right.Children.Add(addHead);
-            right.Children.Add(search);
-            right.Children.Add(availablePanel);
+            var projHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 0, 12, 4) };
+            projHead.Children.Add(Ui.Text("프로젝트", "label"));
+            var add = Ui.Button("+ 추가", "link");
+            add.Click += async (_, _) => await AddProject();
+            ToolTip.SetTip(add, "Unity 프로젝트 폴더를 직접 추가합니다");
+            Grid.SetColumn(add, 1);
+            projHead.Children.Add(add);
 
-            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("280,*") };
-            var left = new Border { Background = Ui.Panel, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0), Child = projectList };
-            body.Children.Add(left);
-            var scroll = new ScrollViewer { Content = right };
-            Grid.SetColumn(scroll, 1);
-            body.Children.Add(scroll);
+            var sideScroll = new ScrollViewer { Content = sideProjects };
+            reposNav.Click += (_, _) => { page = Page.Repos; RenderAll(); };
 
-            var dock = new DockPanel();
-            var topBorder = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Child = top };
-            DockPanel.SetDock(topBorder, Dock.Top);
-            dock.Children.Add(topBorder);
-            var bottom = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 6), Child = status };
-            DockPanel.SetDock(bottom, Dock.Bottom);
-            dock.Children.Add(bottom);
-            dock.Children.Add(body);
+            var side = new DockPanel { Background = Ui.Side };
+            DockPanel.SetDock(brand, Dock.Top); side.Children.Add(brand);
+            DockPanel.SetDock(projHead, Dock.Top); side.Children.Add(projHead);
+            var sideFoot = new StackPanel();
+            sideFoot.Children.Add(new Border { Height = 1, Background = Ui.Line });
+            sideFoot.Children.Add(reposNav);
+            DockPanel.SetDock(sideFoot, Dock.Bottom); side.Children.Add(sideFoot);
+            side.Children.Add(sideScroll);
+
+            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("240,*") };
+            body.Children.Add(new Border { Child = side, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) });
+            Grid.SetColumn(main, 1);
+            body.Children.Add(main);
+            main.Child = EmptyPage();
+
+            var dockAll = new DockPanel();
+            var bar = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 5), Background = Ui.Side, Child = status };
+            DockPanel.SetDock(bar, Dock.Bottom);
+            dockAll.Children.Add(bar);
+            dockAll.Children.Add(body);
             var root = new Panel();
-            root.Children.Add(dock);
+            root.Children.Add(dockAll);
             root.Children.Add(overlay.Layer);
             Content = root;
 
-            projectList.SelectionChanged += (_, _) => { if (projectList.SelectedIndex >= 0 && projectList.SelectedIndex < projects.Count) Show(projects[projectList.SelectedIndex]); };
-            search.TextChanged += (_, _) => FillAvailable();
-            refresh.Click += async (_, _) => await RefreshListings();
-            addProject.Click += async (_, _) => await AddProject();
+            search.TextChanged += (_, _) => { addShown = 40; expanded = null; if (page == Page.Add) FillList(); };
+            KeyDown += OnKey;
             Opened += async (_, _) => await LoadAll();
         }
 
-        static Control Section(string text)
+        void OnKey(object sender, KeyEventArgs e)
         {
-            var t = Ui.Text(text, "head");
-            t.Margin = new Thickness(0, 18, 0, 4);
-            return t;
+            if (e.Key == Key.Escape && overlay.Asking) { overlay.Close(0); e.Handled = true; }
+            else if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !overlay.Asking && current != null)
+            {
+                if (page != Page.Add) { page = Page.Add; expanded = null; RenderAll(); }
+                search.Focus(); search.SelectAll(); e.Handled = true;
+            }
         }
 
-        void Status(string s) => Dispatcher.UIThread.Post(() => status.Text = s);
-
-        void SetBusy(bool b)
-        {
-            busy = b;
-            refresh.IsEnabled = addProject.IsEnabled = !b;
-            if (current != null) Show(current);
-        }
+        // ---------------------------------------------------------------- data
 
         async Task LoadAll(string keep = null)
         {
-            Status("목록을 읽는 중…");
             var p = paths;
-            var (c, ps) = await Task.Run(() =>
-            {
-                var catalog = Catalog.Load(p);
-                var list = Projects.All(p).Select(ProjectState.Load).ToList();
-                return (catalog, list);
-            });
+            var (c, ps) = await Task.Run(() => (Catalog.Load(p), Projects.All(p).Select(ProjectState.Load).ToList()));
             cat = c;
             projects = ps;
-            projectList.Items.Clear();
-            foreach (var s in projects)
-            {
-                var item = new StackPanel { Spacing = 2, Margin = new Thickness(6, 4) };
-                item.Children.Add(Ui.Text(s.Name, bold: true));
-                item.Children.Add(Ui.Text(!s.Exists ? "폴더를 찾지 못함" : !s.IsVpm ? "VPM 프로젝트가 아님" : "Unity " + s.UnityVersion + "  ·  패키지 " + s.Installed.Count + "개", "sub"));
-                projectList.Items.Add(new ListBoxItem { Content = item });
-            }
-            int idx = keep != null ? projects.FindIndex(x => string.Equals(x.Path, keep, StringComparison.OrdinalIgnoreCase)) : 0;
-            if (projects.Count > 0) projectList.SelectedIndex = Math.Max(0, idx);
-            else { current = null; projTitle.Text = "프로젝트가 없습니다"; projPath.Text = "VCC에 추가한 프로젝트가 여기에 나옵니다. '프로젝트 추가…'로 직접 추가할 수도 있습니다."; }
-            var problems = cat.Repos.Count(r => r.Problems.Count > 0);
-            Status("저장소 " + cat.Repos.Count + "개, 패키지 " + cat.Names.Count() + "개" + (problems > 0 ? "  ·  문제가 있는 저장소 " + problems + "개" : ""));
+            loaded = true;
+            keep ??= current?.Path;
+            current = projects.FirstOrDefault(x => string.Equals(x.Path, keep, StringComparison.OrdinalIgnoreCase)) ?? projects.FirstOrDefault();
+            RenderAll();
         }
 
-        void Show(ProjectState p)
+        /// <summary>Installed packages with a newer stable version that this project's Unity allows.</summary>
+        List<(InstalledPackage have, PackageVersion latest)> Updates(ProjectState p)
         {
-            current = p;
-            projTitle.Text = p.Name;
-            projPath.Text = p.Path + (p.UnityVersion != null ? "   ·   Unity " + p.UnityVersion : "");
-            bool open = p.Exists && p.UnityOpen();
-            banner.Text = p.Problem ?? (open ? "Unity에서 이 프로젝트가 열려 있습니다. 설치하거나 지우려면 먼저 프로젝트를 닫으세요." : "");
-            banner.IsVisible = banner.Text.Length > 0;
-
-            installedPanel.Children.Clear();
-            if (p.Installed.Count == 0) installedPanel.Children.Add(Ui.Text("설치된 VPM 패키지가 없습니다.", "sub"));
-            foreach (var ip in p.Installed.Values.OrderBy(x => x.Title, StringComparer.CurrentCultureIgnoreCase))
+            var l = new List<(InstalledPackage, PackageVersion)>();
+            foreach (var ip in p.Installed.Values)
             {
-                var latest = cat.Latest(ip.Name);
-                bool update = latest != null && ip.Version != null && latest.Version > ip.Version && p.UnityAllows(latest.Unity);
-                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,180,Auto") };
-                var names = new StackPanel { Spacing = 1 };
-                names.Children.Add(Ui.Text(ip.Title, bold: true));
-                names.Children.Add(Ui.Text(ip.Name + (ip.Direct ? "" : "   ·   다른 패키지에 필요해서 설치됨") + (latest == null ? "   ·   저장소 목록에 없음" : "") + (ip.MissingFolder ? "   ·   폴더가 없음" : ""), "sub"));
-                g.Children.Add(names);
-                var ver = Ui.Text((ip.Version?.ToString() ?? "?") + (update ? "  →  " + latest.Version : ""), fg: update ? Brush.Parse("#6EA8FE") : Ui.Sub);
-                Grid.SetColumn(ver, 1);
-                g.Children.Add(ver);
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                if (update)
+                if (ip.Version == null) continue;
+                var latest = cat.Versions(ip.Name).FirstOrDefault(v => !v.Version.IsPrerelease && p.UnityAllows(v.Unity));
+                if (latest != null && latest.Version > ip.Version) l.Add((ip, latest));
+            }
+            return l;
+        }
+
+        // ---------------------------------------------------------------- sidebar
+
+        void RenderAll()
+        {
+            RenderSide();
+            main.Child = page == Page.Repos ? ReposPage() : current == null ? EmptyPage() : ProjectPage();
+        }
+
+        void RenderSide()
+        {
+            sideProjects.Children.Clear();
+            foreach (var p in projects)
+            {
+                bool sel = page != Page.Repos && p == current;
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 8) };
+                var item = Ui.Plain(g, p.Name, sel ? "selected" : null);
+                var col = new StackPanel { Spacing = 2 };
+                col.Children.Add(Ui.Text(p.Name, bold: true, fg: sel ? Ui.Ink : Brush.Parse("#D0D0D0")));
+                col.Children.Add(Ui.Text(!p.Exists ? "폴더를 찾지 못함" : !p.IsVpm ? "VPM 프로젝트가 아님" : "Unity " + ShortUnity(p.UnityVersion) + "  ·  패키지 " + p.Installed.Count, "faint"));
+                g.Children.Add(col);
+                int ups = p.Exists ? Updates(p).Count : 0;
+                if (ups > 0)
                 {
-                    var b = Ui.Button("업데이트", true);
-                    b.IsEnabled = !busy && !open;
-                    var target = latest.Version;
-                    b.Click += async (_, _) => await Install(ip.Name, target);
-                    buttons.Children.Add(b);
+                    var badge = Ui.Text("↑" + ups, fg: Ui.Good, size: 12, bold: true);
+                    ToolTip.SetTip(badge, "업데이트 " + ups + "개");
+                    Grid.SetColumn(badge, 1);
+                    g.Children.Add(badge);
                 }
-                var rm = Ui.Button("제거");
-                rm.IsEnabled = !busy && !open;
-                rm.Click += async (_, _) => await Remove(ip.Name, ip.Title);
-                buttons.Children.Add(rm);
-                Grid.SetColumn(buttons, 2);
-                g.Children.Add(buttons);
-                installedPanel.Children.Add(RowBorder(g));
+                var target = p;
+                item.Click += (_, _) =>
+                {
+                    if (current != target) { expanded = null; search.Text = ""; }
+                    current = target;
+                    if (page == Page.Repos) page = Page.Installed;
+                    RenderAll();
+                };
+                sideProjects.Children.Add(item);
             }
-            FillAvailable();
+            if (projects.Count == 0 && loaded)
+                sideProjects.Children.Add(new Border { Padding = new Thickness(12, 6), Child = Ui.Text("VCC에 추가한 프로젝트가 여기에 나옵니다.", "faint", wrap: true) });
+
+            var rg = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(16, 10) };
+            rg.Children.Add(Ui.Text("저장소", bold: true, fg: page == Page.Repos ? Ui.Ink : Brush.Parse("#D0D0D0")));
+            int problems = cat.Repos.Count(r => r.Problems.Count > 0);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            if (problems > 0) right.Children.Add(Ui.Text("문제 " + problems, fg: Ui.Warn, size: 12));
+            right.Children.Add(Ui.Text(cat.Repos.Count.ToString(), "faint"));
+            Grid.SetColumn(right, 2);
+            rg.Children.Add(right);
+            reposNav.Content = rg;
+            reposNav.Classes.Set("selected", page == Page.Repos);
         }
 
-        void FillAvailable()
+        static string ShortUnity(string v)
         {
-            availablePanel.Children.Clear();
-            var p = current;
-            if (p == null) return;
-            bool open = p.Exists && p.UnityOpen();
-            var q = (search.Text ?? "").Trim();
-            var rows = cat.Names.Where(n => !p.Installed.ContainsKey(n))
-                .Select(n => cat.Latest(n) ?? cat.Versions(n).FirstOrDefault())
-                .Where(v => v != null)
-                .Where(v => q.Length == 0 || v.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (v.DisplayName ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(v => v.Title, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-            foreach (var v in rows.Take(60))
+            if (string.IsNullOrEmpty(v)) return "?";
+            var p = v.Split('.');
+            return p.Length >= 2 ? p[0] + "." + p[1] : v;
+        }
+
+        // ---------------------------------------------------------------- pages
+
+        Control EmptyPage()
+        {
+            var s = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420 };
+            var logo = Ui.Logo(72, Ui.Faint, 4);
+            logo.HorizontalAlignment = HorizontalAlignment.Center;
+            s.Children.Add(logo);
+            s.Children.Add(new TextBlock { Text = loaded ? "프로젝트가 없습니다" : "불러오는 중…", FontSize = 18, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center });
+            if (loaded)
             {
-                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,180,Auto") };
-                var names = new StackPanel { Spacing = 1 };
-                names.Children.Add(Ui.Text(v.Title, bold: true));
-                names.Children.Add(Ui.Text(v.Name + "   ·   " + v.Repo, "sub"));
-                g.Children.Add(names);
-                var ver = Ui.Text(v.Version.ToString(), "sub");
-                Grid.SetColumn(ver, 1);
-                g.Children.Add(ver);
-                var b = Ui.Button("설치");
-                b.IsEnabled = !busy && !open && p.Exists;
-                var name = v.Name;
-                b.Click += async (_, _) => await Install(name, null);
-                Grid.SetColumn(b, 2);
-                g.Children.Add(b);
-                availablePanel.Children.Add(RowBorder(g));
+                s.Children.Add(new TextBlock { Text = "VCC에 추가한 Unity 프로젝트가 자동으로 나옵니다. 다른 프로젝트는 직접 추가할 수 있습니다.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Ui.Sub });
+                var b = Ui.Button("프로젝트 추가…", "primary");
+                b.HorizontalAlignment = HorizontalAlignment.Center;
+                b.Margin = new Thickness(0, 8, 0, 0);
+                b.Click += async (_, _) => await AddProject();
+                s.Children.Add(b);
             }
-            if (rows.Count > 60) availablePanel.Children.Add(Ui.Text("외 " + (rows.Count - 60) + "개. 이름으로 찾아 보세요.", "sub"));
-            if (rows.Count == 0) availablePanel.Children.Add(Ui.Text(q.Length > 0 ? "찾는 패키지가 없습니다." : "추가할 수 있는 패키지가 없습니다.", "sub"));
+            return s;
         }
 
-        static Control RowBorder(Control c)
+        Control ProjectPage()
         {
-            var b = new Border { Child = c };
-            b.Classes.Add("row");
+            var p = current;
+            bool open = p.Exists && p.UnityOpen();
+            var ups = Updates(p);
+
+            var head = new StackPanel { Spacing = 4, Margin = new Thickness(24, 20, 24, 0) };
+            head.Children.Add(Ui.Text(p.Name, size: 20, bold: true));
+            var pathRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            if (p.UnityVersion != null) pathRow.Children.Add(Ui.Text("Unity " + p.UnityVersion, "sub"));
+            pathRow.Children.Add(Ui.Text(p.Path, "faint"));
+            if (p.Exists)
+            {
+                var openFolder = Ui.Button("폴더 열기", "link");
+                openFolder.Click += (_, _) => OpenFolder(p.Path);
+                pathRow.Children.Add(openFolder);
+            }
+            head.Children.Add(pathRow);
+
+            var warn = p.Problem ?? (open ? "Unity에서 이 프로젝트가 열려 있습니다. 패키지를 설치하거나 지우려면 먼저 Unity에서 프로젝트를 닫으세요." : null);
+            if (warn != null)
+                head.Children.Add(new Border
+                {
+                    Background = Ui.WarnSoft, BorderBrush = Ui.Warn, BorderThickness = new Thickness(3, 0, 0, 0),
+                    Padding = new Thickness(12, 8), Margin = new Thickness(0, 10, 0, 0),
+                    Child = Ui.Text(warn, fg: Ui.Warn, wrap: true),
+                });
+
+            // tabs, with the actions for the tab on the right
+            var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(0, 16, 0, 0) };
+            tabs.Children.Add(Tab("설치됨", p.Installed.Count, Page.Installed, 0));
+            tabs.Children.Add(Tab("추가하기", -1, Page.Add, 1));
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, 0, 0) };
+            var refresh = Ui.Button("목록 새로 고침", "ghost small");
+            ToolTip.SetTip(refresh, "저장소에서 최신 패키지 목록을 받아 옵니다");
+            refresh.IsEnabled = !busy;
+            refresh.Click += async (_, _) => await RefreshListings();
+            actions.Children.Add(refresh);
+            if (page == Page.Installed && ups.Count > 1)
+            {
+                var all = Ui.Button("모두 업데이트 (" + ups.Count + ")", "primary small");
+                all.IsEnabled = !busy && !open && p.Exists;
+                all.Click += async (_, _) => await Install(ups.ToDictionary(u => u.have.Name, u => u.latest.Version, StringComparer.Ordinal));
+                actions.Children.Add(all);
+            }
+            Grid.SetColumn(actions, 3);
+            tabs.Children.Add(actions);
+            head.Children.Add(tabs);
+            head.Children.Add(new Border { Height = 1, Background = Ui.Line });
+
+            // the list and the search box live across renders; take them off the old page first
+            Detach(list); Detach(search); Detach(resultCount);
+            var content = new StackPanel { Spacing = 10, Margin = new Thickness(24, 14, 24, 24) };
+            if (page == Page.Add)
+            {
+                content.Children.Add(search);
+                content.Children.Add(resultCount);
+            }
+            content.Children.Add(new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Child = list });
+            FillList();
+
+            var dock = new DockPanel();
+            DockPanel.SetDock(head, Dock.Top);
+            dock.Children.Add(head);
+            dock.Children.Add(new ScrollViewer { Content = content });
+            return dock;
+        }
+
+        Control Tab(string text, int count, Page target, int col)
+        {
+            bool sel = page == target;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 8) };
+            row.Children.Add(Ui.Text(text, bold: sel, fg: sel ? Ui.Ink : Ui.Sub));
+            if (count >= 0) row.Children.Add(Ui.Text(count.ToString(), "faint"));
+            var stack = new StackPanel { Margin = new Thickness(0, 0, 20, 0) };
+            stack.Children.Add(row);
+            stack.Children.Add(new Border { Height = 2, Background = sel ? Ui.Ink : Brushes.Transparent });
+            var b = Ui.Plain(stack, text, "tab");
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            b.VerticalAlignment = VerticalAlignment.Bottom;
+            b.CornerRadius = new CornerRadius(0);
+            b.Click += (_, _) =>
+            {
+                if (page == target) return;
+                page = target; expanded = null; RenderAll();
+                if (target == Page.Add) Dispatcher.UIThread.Post(() => search.Focus());
+            };
+            Grid.SetColumn(b, col);
             return b;
         }
 
-        async Task Install(string name, SemVer version)
+        void FillList()
+        {
+            list.Children.Clear();
+            var p = current;
+            if (p == null) return;
+            bool open = p.Exists && p.UnityOpen();
+            if (page == Page.Installed)
+            {
+                if (p.Installed.Count == 0) { list.Children.Add(Empty("설치된 VPM 패키지가 없습니다", "'추가하기'에서 패키지를 찾아 설치하세요.")); return; }
+                var ups = Updates(p).ToDictionary(u => u.have.Name, u => u.latest, StringComparer.Ordinal);
+                // updates first, then by name
+                var rows = p.Installed.Values.OrderBy(ip => ups.ContainsKey(ip.Name) ? 0 : 1).ThenBy(PkgTitle, StringComparer.CurrentCultureIgnoreCase).ToList();
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (i > 0) list.Children.Add(Divider());
+                    ups.TryGetValue(rows[i].Name, out var latest);
+                    list.Children.Add(PackageRow(rows[i].Name, PkgTitle(rows[i]), rows[i], latest, open));
+                }
+            }
+            else
+            {
+                var q = (search.Text ?? "").Trim();
+                var rows = cat.Names.Where(n => !p.Installed.ContainsKey(n))
+                    .Select(n => cat.Versions(n).FirstOrDefault(v => !v.Version.IsPrerelease && p.UnityAllows(v.Unity)) ?? cat.Versions(n).FirstOrDefault())
+                    .Where(v => v != null)
+                    .Where(v => q.Length == 0 || v.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (v.DisplayName ?? "").Contains(q, StringComparison.OrdinalIgnoreCase) || (v.Author ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(v => v.Title.TrimStart('[', '('), StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+                resultCount.Text = q.Length > 0 ? "'" + q + "' 검색 결과 " + rows.Count + "개" : "설치할 수 있는 패키지 " + rows.Count + "개";
+                if (rows.Count == 0) { list.Children.Add(Empty(q.Length > 0 ? "찾는 패키지가 없습니다" : "추가할 수 있는 패키지가 없습니다", q.Length > 0 ? "다른 이름으로 찾아 보거나, 저장소 목록을 새로 고쳐 보세요." : "")); return; }
+                for (int i = 0; i < rows.Count && i < addShown; i++)
+                {
+                    if (i > 0) list.Children.Add(Divider());
+                    list.Children.Add(PackageRow(rows[i].Name, rows[i].Title, null, rows[i], open));
+                }
+                if (rows.Count > addShown)
+                {
+                    var more = Ui.Button((rows.Count - addShown) + "개 더 보기", "link");
+                    more.HorizontalAlignment = HorizontalAlignment.Center;
+                    more.Margin = new Thickness(0, 12);
+                    more.Click += (_, _) => { addShown += 60; FillList(); };
+                    list.Children.Add(Divider());
+                    list.Children.Add(more);
+                }
+            }
+        }
+
+        /// <summary>A repository without a name shows as its host, not a long URL.</summary>
+        static string RepoName(Repository r)
+        {
+            var s = r.ToString();
+            return s.StartsWith("http", StringComparison.OrdinalIgnoreCase) && Ui.Host(s).Length > 0 ? Ui.Host(s) : s;
+        }
+
+        static void Detach(Control c)
+        {
+            switch (c.Parent)
+            {
+                case Panel p: p.Children.Remove(c); break;
+                case Decorator d: d.Child = null; break;
+                case ContentControl cc: cc.Content = null; break;
+            }
+        }
+
+        static Control Divider() => new Border { Height = 1, Background = Ui.Line };
+
+        string PkgTitle(InstalledPackage ip)
+        {
+            if (!string.IsNullOrWhiteSpace(ip.DisplayName) && ip.DisplayName != ip.Name) return ip.DisplayName;
+            return cat.Versions(ip.Name).FirstOrDefault()?.Title ?? ip.Name;
+        }
+
+        static Control Empty(string title, string text)
+        {
+            var s = new StackPanel { Spacing = 4, Margin = new Thickness(20, 28), HorizontalAlignment = HorizontalAlignment.Center };
+            s.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center });
+            if (text.Length > 0) s.Children.Add(new TextBlock { Text = text, Foreground = Ui.Sub, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
+            return s;
+        }
+
+        /// <summary>One package: installed (have != null) or available. Clicking the row opens details with a version picker.</summary>
+        Control PackageRow(string name, string title, InstalledPackage have, PackageVersion offer, bool open)
+        {
+            var p = current;
+            bool isOpen = expanded == name;
+            var info = offer ?? cat.Versions(name).FirstOrDefault();
+            bool can = !busy && !open && p.Exists;
+
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(8, 9), Background = Brushes.Transparent };
+            var col = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            var t = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            t.Children.Add(Ui.Text(title, bold: true));
+            if (have != null && have.MissingFolder) t.Children.Add(Ui.Chip("폴더 없음", Ui.Warn, Brushes.Black));
+            col.Children.Add(t);
+            var sub = name;
+            if (info?.Repo != null) sub += "   ·   " + RepoName(info.Repo);
+            else if (have != null) sub += "   ·   저장소 목록에 없음";
+            if (have != null && !have.Direct) sub += "   ·   다른 패키지에 필요해서 설치됨";
+            col.Children.Add(Ui.Text(sub, "faint"));
+            g.Children.Add(col);
+
+            var ver = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+            if (have != null)
+            {
+                ver.Children.Add(Ui.Text(have.Version?.ToString() ?? "?", fg: offer != null ? Ui.Sub : Brush.Parse("#D0D0D0")));
+                if (offer != null)
+                {
+                    ver.Children.Add(Ui.Text("→", fg: Ui.Faint));
+                    ver.Children.Add(Ui.Text(offer.Version.ToString(), fg: Ui.Good, bold: true));
+                }
+            }
+            else if (offer != null) ver.Children.Add(Ui.Text(offer.Version.ToString(), fg: Ui.Sub));
+            Grid.SetColumn(ver, 1);
+            g.Children.Add(ver);
+
+            var act = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+            if (have != null && offer != null)
+            {
+                var b = Ui.Button("업데이트", "primary small");
+                b.IsEnabled = can;
+                var v = offer.Version;
+                b.Click += async (_, _) => await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
+                act.Children.Add(b);
+            }
+            else if (have == null && offer != null)
+            {
+                var b = Ui.Button("설치", "ghost small");
+                b.IsEnabled = can;
+                b.Click += async (_, _) => await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = null });
+                act.Children.Add(b);
+            }
+            var chev = Ui.Plain(new TextBlock { Text = isOpen ? "⌃" : "⌄", Foreground = Ui.Sub, FontSize = 14 }, isOpen ? title + " 자세히 닫기" : title + " 자세히 보기", "chev");
+            ToolTip.SetTip(chev, isOpen ? "닫기" : "자세히");
+            chev.Click += (_, _) => { expanded = isOpen ? null : name; FillList(); };
+            act.Children.Add(chev);
+            Grid.SetColumn(act, 2);
+            g.Children.Add(act);
+            // buttons handle their own presses, so this is a click on the row itself
+            g.PointerPressed += (_, _) =>
+            {
+                if (overlay.Asking) return;
+                expanded = isOpen ? null : name;
+                FillList();
+            };
+
+            var stack = new StackPanel();
+            stack.Children.Add(g);
+            if (isOpen) stack.Children.Add(Details(name, have, info, can));
+            var row = new Border { Child = stack };
+            row.Classes.Add("row");
+            if (isOpen) row.Background = Ui.Shade;
+            return row;
+        }
+
+        Control Details(string name, InstalledPackage have, PackageVersion info, bool can)
+        {
+            var d = new StackPanel { Spacing = 6, Margin = new Thickness(8, 0, 8, 14) };
+            if (!string.IsNullOrWhiteSpace(info?.Description)) d.Children.Add(Ui.Text(info.Description, fg: Brush.Parse("#C4C4C4"), wrap: true));
+            var meta = new List<string>();
+            if (!string.IsNullOrWhiteSpace(info?.Author)) meta.Add("제작: " + info.Author);
+            if (info?.Repo != null) meta.Add("저장소: " + RepoName(info.Repo) + (Ui.Host(info.Repo.Url).Length > 0 ? " (" + Ui.Host(info.Repo.Url) + ")" : ""));
+            if (!string.IsNullOrEmpty(info?.Unity)) meta.Add("Unity " + info.Unity + " 이상");
+            if (meta.Count > 0) d.Children.Add(Ui.Text(string.Join("   ·   ", meta), "sub", wrap: true));
+            var deps = info != null ? info.Deps : have?.Deps;
+            if (deps != null && deps.Count > 0)
+                d.Children.Add(Ui.Text("함께 필요한 패키지: " + string.Join(", ", deps.Select(kv => (cat.Versions(kv.Key).FirstOrDefault()?.Title ?? kv.Key) + " " + kv.Value)), "sub", wrap: true));
+            var users = current.Installed.Values.Where(x => x.Name != name && x.Deps.ContainsKey(name)).Select(PkgTitle).ToList();
+            if (users.Count > 0) d.Children.Add(Ui.Text("이 패키지를 쓰는 패키지: " + string.Join(", ", users), "sub", wrap: true));
+
+            var versions = cat.Versions(name).Where(v => current.UnityAllows(v.Unity)).ToList();
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+            if (versions.Count > 0)
+            {
+                var pick = new ComboBox
+                {
+                    MinWidth = 180, VerticalAlignment = VerticalAlignment.Center,
+                    ItemsSource = versions.Select(v => v.Version + (v.Version.IsPrerelease ? "  (미리보기)" : "") + (have?.Version != null && v.Version.Equals(have.Version) ? "  (지금 버전)" : "")).ToList(),
+                };
+                int def = versions.FindIndex(v => !v.Version.IsPrerelease);
+                pick.SelectedIndex = def < 0 ? 0 : def;
+                bar.Children.Add(Ui.Text("버전", "sub"));
+                bar.Children.Add(pick);
+                var go = Ui.Button(have == null ? "이 버전 설치" : "이 버전으로 바꾸기", "ghost small");
+                go.IsEnabled = can;
+                go.Click += async (_, _) =>
+                {
+                    var v = versions[Math.Max(0, pick.SelectedIndex)].Version;
+                    if (have?.Version != null && v.Equals(have.Version)) { await Dialogs.Message(overlay, "이미 설치된 버전입니다", new[] { "다른 버전을 고르세요." }); return; }
+                    await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
+                };
+                bar.Children.Add(go);
+            }
+            if (have != null)
+            {
+                var rm = Ui.Button("제거", "ghost small danger");
+                rm.IsEnabled = can;
+                rm.Click += async (_, _) => await Remove(name, PkgTitle(have));
+                bar.Children.Add(rm);
+            }
+            d.Children.Add(bar);
+            return d;
+        }
+
+        Control ReposPage()
+        {
+            var head = new StackPanel { Spacing = 4, Margin = new Thickness(24, 20, 24, 0) };
+            var tr = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            tr.Children.Add(Ui.Text("저장소", size: 20, bold: true));
+            var refresh = Ui.Button("목록 새로 고침", "ghost small");
+            refresh.IsEnabled = !busy;
+            refresh.Click += async (_, _) => await RefreshListings();
+            Grid.SetColumn(refresh, 1);
+            tr.Children.Add(refresh);
+            head.Children.Add(tr);
+            head.Children.Add(Ui.Text("VCC에 추가한 저장소를 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요.", "sub", wrap: true));
+
+            // packages (not versions) each repository offers
+            var perRepo = cat.Names.SelectMany(n => cat.Versions(n).Select(v => v.Repo).Distinct()).Where(r => r != null).GroupBy(r => r).ToDictionary(g => g.Key, g => g.Count());
+            var rows = new StackPanel();
+            for (int i = 0; i < cat.Repos.Count; i++)
+            {
+                var r = cat.Repos[i];
+                if (i > 0) rows.Children.Add(Divider());
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(8, 9) };
+                var col = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+                var t = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                t.Children.Add(Ui.Text(RepoName(r), bold: true));
+                if (r.VrchatOfficial) t.Children.Add(Ui.Text("VRChat 공식", fg: Ui.Good, size: 12));
+                else if (r.Official) t.Children.Add(Ui.Text("VRChat 큐레이션", "sub"));
+                col.Children.Add(t);
+                var host = Ui.Host(r.Url);
+                col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + "목록 받은 때: " + Ui.Ago(r.ListingTime), "faint"));
+                foreach (var pr in r.Problems.Take(3)) col.Children.Add(Ui.Text(pr, fg: Ui.Warn, size: 12, wrap: true));
+                Grid.SetColumn(col, 1);
+                g.Children.Add(col);
+                var n = Ui.Text("패키지 " + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub");
+                Grid.SetColumn(n, 2);
+                g.Children.Add(n);
+                rows.Children.Add(g);
+            }
+            var content = new StackPanel { Margin = new Thickness(24, 14, 24, 24) };
+            content.Children.Add(new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Child = rows });
+
+            var dock = new DockPanel();
+            DockPanel.SetDock(head, Dock.Top);
+            dock.Children.Add(head);
+            dock.Children.Add(new ScrollViewer { Content = content });
+            return dock;
+        }
+
+        // ---------------------------------------------------------------- actions
+
+        /// <summary>What just happened, in the status line at the bottom (stays until the next action).</summary>
+        void Toast(string text) => status.Text = DateTime.Now.ToString("HH:mm") + "   " + text;
+
+        static void OpenFolder(string path)
+        {
+            // only a folder that exists, handed to Explorer as one argument (never through a shell)
+            if (!Directory.Exists(path)) return;
+            try { Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), ArgumentList = { path }, UseShellExecute = false }); }
+            catch (Exception) { }
+        }
+
+        async Task Install(Dictionary<string, SemVer> targets)
         {
             var p = current;
             if (p == null || busy) return;
-            var plan = Planner.ForInstall(cat, p, name, version);
+            var plan = Planner.ForInstall(cat, p, targets);
             if (!plan.Ok)
             {
                 await Dialogs.Message(overlay, "설치할 수 없습니다", plan.Errors.Count > 0 ? plan.Errors : new List<string> { "설치할 것이 없습니다." });
                 return;
             }
-            SetBusy(true);
+            busy = true;
             try
             {
-                var o = new InstallOptions { Paths = paths, Progress = Status };
+                overlay.Progress("받아서 검사하는 중", "받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다.");
+                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
                 var files = await Task.Run(() => Installer.Prepare(plan, o));
-                Status("");
                 var answer = await Dialogs.Review(overlay, plan, files);
-                if (answer == 0) { Status("설치하지 않았습니다."); return; }
+                if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
+                overlay.Progress("설치하는 중", "실패하면 프로젝트를 설치 전 상태로 되돌립니다.");
                 var fresh = ProjectState.Load(p.Path);
                 await Task.Run(() => Installer.Apply(fresh, plan, files, o));
-                Status(string.Join(", ", plan.Steps.Select(s => s.Package.Title + " " + s.Package.Version)) + " 설치했습니다.");
+                overlay.Close(1);
+                Toast(plan.Steps.Count == 1 ? plan.Steps[0].Package.Title + " " + plan.Steps[0].Package.Version + "을(를) 설치했습니다." : "패키지 " + plan.Steps.Count + "개를 설치했습니다.");
             }
             catch (Exception e)
             {
                 await Dialogs.Message(overlay, "설치하지 못했습니다", new[] { e.Message, "프로젝트는 설치 전 상태로 되돌렸습니다." });
-                Status("설치하지 못했습니다.");
             }
             finally
             {
+                if (!overlay.Asking) overlay.Close(0);
                 busy = false;
-                refresh.IsEnabled = addProject.IsEnabled = true;
                 await LoadAll(p.Path);
             }
         }
@@ -256,12 +606,13 @@ namespace HaetaePm.App
             if (p == null || busy) return;
             var plan = Planner.ForRemove(p, name);
             if (!plan.Ok) { await Dialogs.Message(overlay, "지울 수 없습니다", plan.Errors); return; }
-            if (!await Dialogs.Confirm(overlay, title + "을(를) 지울까요?", "지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다.\n" + paths.BackupsFolder, "지우기")) return;
-            SetBusy(true);
+            if (!await Dialogs.Confirm(overlay, title + "을(를) 지울까요?", "지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다.", "지우기", danger: true)) return;
+            busy = true;
             try
             {
                 await Task.Run(() => Installer.Remove(ProjectState.Load(p.Path), plan, new InstallOptions { Paths = paths }));
-                Status(title + "을(를) 지웠습니다.");
+                expanded = null;
+                Toast(title + "을(를) 지웠습니다.");
             }
             catch (Exception e)
             {
@@ -270,7 +621,6 @@ namespace HaetaePm.App
             finally
             {
                 busy = false;
-                refresh.IsEnabled = addProject.IsEnabled = true;
                 await LoadAll(p.Path);
             }
         }
@@ -278,27 +628,37 @@ namespace HaetaePm.App
         async Task RefreshListings()
         {
             if (busy) return;
-            SetBusy(true);
+            busy = true;
             try
             {
+                overlay.Progress("저장소 목록 받는 중", "https로만 받고, 이 앱의 폴더에 저장합니다. VCC의 파일은 바꾸지 않습니다.");
                 var repos = cat.Repos.Where(r => !string.IsNullOrEmpty(r.Url)).ToList();
-                await Task.Run(() => Listings.Refresh(paths, repos, Status));
+                await Task.Run(() => Listings.Refresh(paths, repos, s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s))));
+                overlay.Close(1);
+                Toast("저장소 목록을 새로 받았습니다.");
+            }
+            catch (Exception e)
+            {
+                await Dialogs.Message(overlay, "목록을 받지 못했습니다", new[] { e.Message });
             }
             finally
             {
+                if (!overlay.Asking) overlay.Close(0);
                 busy = false;
-                refresh.IsEnabled = addProject.IsEnabled = true;
                 await LoadAll(current?.Path);
             }
         }
 
         async Task AddProject()
         {
+            if (busy || overlay.Asking) return;
             var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Unity 프로젝트 폴더 고르기", AllowMultiple = false });
             var folder = picked.FirstOrDefault()?.TryGetLocalPath();
             if (string.IsNullOrEmpty(folder)) return;
             if (!ProjectState.Load(folder).Exists) { await Dialogs.Message(overlay, "Unity 프로젝트가 아닙니다", new[] { "Assets와 Packages 폴더가 있는 Unity 프로젝트 폴더를 고르세요." }); return; }
             Projects.Add(paths, folder);
+            page = Page.Installed;
+            expanded = null;
             await LoadAll(folder);
         }
     }
