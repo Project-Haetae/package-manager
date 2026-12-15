@@ -40,6 +40,7 @@ static class Program
             Run("remove: backup and manifest", Remove);
             Run("official SDK: no checkbox, still 위험", OfficialExempt);
             Run("plan: update several at once", PlanMany);
+            Run("undo the last change, and undo the undo", Undo);
         }
         finally
         {
@@ -478,5 +479,47 @@ static class Program
         Ok(!Directory.Exists(Path.Combine(path, "Packages", "com.test.a")), "folder gone");
         var backup = Directory.GetDirectories(o.Paths.BackupsFolder, "*", SearchOption.AllDirectories).FirstOrDefault(d => Path.GetFileName(d) == "com.test.a");
         Ok(backup != null && File.ReadAllText(Path.Combine(backup, "marker.txt")) == "original 1.0.0", "backup kept");
+        // and the removal can be undone
+        var last = Backups.Undoable(o.Paths, ProjectState.Load(path), out var why);
+        Ok(last != null && last.Summary.StartsWith("제거"), "removal is undoable: " + why);
+        Backups.Undo(ProjectState.Load(path), last, o);
+        var back = ProjectState.Load(path);
+        Ok(back.Installed.ContainsKey("com.test.a") && File.ReadAllText(Path.Combine(path, "Packages", "com.test.a", "marker.txt")) == "original 1.0.0", "a is back, same files");
+    }
+
+    static void Undo()
+    {
+        var f = Standard();
+        var path = NewProject(installed: ("com.test.b", "1.0.0", null));
+        var manifest = Path.Combine(path, "Packages", "vpm-manifest.json");
+        var before = File.ReadAllBytes(manifest);
+        var o = Opts(f);
+        var proj = ProjectState.Load(path);
+        string why;
+        Ok(Backups.Undoable(o.Paths, proj, out why) == null, "nothing to undo yet");
+
+        // c needs b >= 1.1.0: b is updated, c is added
+        var plan = Planner.ForInstall(f.Catalog(), proj, "com.test.c");
+        Installer.Apply(proj, plan, Installer.Prepare(plan, o), o);
+        var last = Backups.Undoable(o.Paths, ProjectState.Load(path), out why);
+        Ok(last != null && last.Placed.Count == 2 && last.Kept.SequenceEqual(new[] { "com.test.b" }), "the install is recorded: " + why);
+
+        Backups.Undo(ProjectState.Load(path), last, o);
+        Ok(File.ReadAllBytes(manifest).SequenceEqual(before), "manifest is the very file it was");
+        Ok(!Directory.Exists(Path.Combine(path, "Packages", "com.test.c")), "the added package is gone");
+        Ok(File.ReadAllText(Path.Combine(path, "Packages", "com.test.b", "marker.txt")) == "original 1.0.0", "b is the old folder again");
+        Ok(Directory.Exists(Path.Combine(last.Dir, "packages", "com.test.b")), "the backup itself is untouched");
+        Ok(!Directory.GetDirectories(Path.Combine(path, "Packages"), ".haetaepm-*").Any(), "no staging left");
+
+        // the undo can be undone (redo)
+        var redo = Backups.Undoable(o.Paths, ProjectState.Load(path), out why);
+        Ok(redo != null && redo.Summary.StartsWith("되돌리기"), "undo is undoable: " + why);
+        Backups.Undo(ProjectState.Load(path), redo, o);
+        var again = ProjectState.Load(path);
+        Ok(again.Installed["com.test.c"].Version.ToString() == "1.0.0" && again.Installed["com.test.b"].Version.ToString() == "1.1.0", "redo puts the install back");
+
+        // something else changed the project since: refuse
+        File.AppendAllText(manifest, " ");
+        Ok(Backups.Undoable(o.Paths, ProjectState.Load(path), out why) == null && why.Contains("다른 곳"), "changed elsewhere: not undoable");
     }
 }

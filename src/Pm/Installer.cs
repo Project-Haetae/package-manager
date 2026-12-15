@@ -43,6 +43,8 @@ namespace HaetaePm
         public bool AcceptHigh;
         /// <summary>Tests only: fail after this many packages were placed, to exercise the rollback.</summary>
         public int FailAfterPlacing = -1;
+        /// <summary>What the backup calls this change (the app knows the display names); null: built from the package.</summary>
+        public string Summary;
     }
 
     /// <summary>
@@ -90,7 +92,7 @@ namespace HaetaePm
             if (files.Any(f => f.NeedsConsent) && !o.AcceptHigh) throw new InvalidOperationException("위험 표시가 있는 패키지는 확인한 뒤에만 설치합니다.");
             if (proj.UnityOpen()) throw new InvalidOperationException("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요.");
 
-            var tx = new Transaction(proj, o.Paths);
+            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? "설치: " + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + (f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + " → " : "") + f.Step.Package.Version)) };
             try
             {
                 var stage = tx.NewHidden("stage");
@@ -138,7 +140,8 @@ namespace HaetaePm
         {
             if (!plan.Ok || !plan.Remove) throw new InvalidOperationException(string.Join("\n", plan.Errors));
             if (proj.UnityOpen()) throw new InvalidOperationException("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요.");
-            var tx = new Transaction(proj, o.Paths);
+            proj.Installed.TryGetValue(plan.Target, out var gone);
+            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? "제거: " + (gone?.Title ?? plan.Target) + (gone?.Version != null ? " " + gone.Version : "") };
             try
             {
                 tx.TakeOut(plan.Target);
@@ -159,11 +162,13 @@ namespace HaetaePm
         /// The changes of one install or removal. Folders are only moved (never deleted) until Commit, so Rollback can
         /// put everything back; Commit moves what was replaced into the backup folder.
         /// </summary>
-        sealed class Transaction
+        internal sealed class Transaction
         {
+            public string Summary = "";
             readonly ProjectState proj;
             readonly AppPaths paths;
-            readonly string id = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            // sortable to the tenth of a microsecond: the newest backup must sort first even for two changes in one second
+            readonly string id = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 4);
             readonly List<string> hidden = new List<string>();
             readonly List<(string target, string old)> moved = new List<(string, string)>();
             readonly List<string> placed = new List<string>();
@@ -235,11 +240,20 @@ namespace HaetaePm
                 {
                     try
                     {
-                        var dest = Path.Combine(paths.BackupsFolder, Safe(proj.Name) + "-" + VpmFetch.Sha256Hex(Encoding.UTF8.GetBytes(proj.Path.ToLowerInvariant())).Substring(0, 8), id);
+                        var dest = Path.Combine(Backups.FolderFor(paths, proj), id);
                         Directory.CreateDirectory(dest);
                         File.WriteAllText(Path.Combine(dest, "project.txt"), proj.Path);
                         if (manifestBefore != null) File.WriteAllBytes(Path.Combine(dest, "vpm-manifest.json"), manifestBefore);
-                        foreach (var (target, oldDir) in moved) MoveAcross(oldDir, Path.Combine(dest, Path.GetFileName(target)));
+                        foreach (var (target, oldDir) in moved) MoveAcross(oldDir, Path.Combine(dest, "packages", Path.GetFileName(target)));
+                        // what this change did, so it can be undone: the packages it put in and the manifest it left
+                        var rec = new JsonObject
+                        {
+                            ["summary"] = Summary,
+                            ["placed"] = new JsonArray(placed.Select(p => (JsonNode)Path.GetFileName(p)).ToArray()),
+                            ["after"] = File.Exists(proj.ManifestPath) ? VpmFetch.Sha256Hex(File.ReadAllBytes(proj.ManifestPath)) : "",
+                            ["hadManifest"] = manifestBefore != null,
+                        };
+                        File.WriteAllText(Path.Combine(dest, "change.json"), rec.ToJsonString(), new UTF8Encoding(false));
                         Prune(Path.GetDirectoryName(dest), 10);
                     }
                     catch (Exception) { backedUp = false; /* a failed backup must not undo a finished install */ }
@@ -267,7 +281,16 @@ namespace HaetaePm
                     if (!moved.Any(m => m.old.StartsWith(h + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Directory.Exists(m.old))) TryDelete(h);
             }
 
-            static void TryDelete(string dir)
+            /// <summary>Writes the manifest exactly as these bytes (a restore puts back the very file that was there).</summary>
+            public void SaveManifestBytes(byte[] bytes)
+            {
+                EditManifest();
+                var tmp = proj.ManifestPath + ".haetaepm-tmp";
+                File.WriteAllBytes(tmp, bytes);
+                File.Move(tmp, proj.ManifestPath, true);
+            }
+
+            public static void TryDelete(string dir)
             {
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch (Exception) { }
             }
@@ -280,7 +303,7 @@ namespace HaetaePm
                 Directory.Delete(from, true);
             }
 
-            static void CopyDir(string from, string to)
+            public static void CopyDir(string from, string to)
             {
                 Directory.CreateDirectory(to);
                 foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)));
@@ -297,7 +320,7 @@ namespace HaetaePm
                 foreach (var d in all.Skip(keep)) TryDelete(d);
             }
 
-            static string Safe(string s)
+            public static string Safe(string s)
             {
                 var sb = new StringBuilder();
                 foreach (var ch in s ?? "") sb.Append(char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '_');

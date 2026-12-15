@@ -162,6 +162,66 @@ namespace HaetaePm.App
             return ov.Show(panel, 700);
         }
 
+        /// <summary>
+        /// Which files (and package-level checks) made the grade, folded away behind one link: the same 위험·주의 list
+        /// Haetae shows, so the decision can be made here without opening Unity.
+        /// </summary>
+        static Control Flagged(ScanReport r)
+        {
+            var top = r.PackageFindings.Where(x => x.Severity >= Severity.Medium).ToList();
+            var items = r.Items.Where(i => i.MaxSeverity >= Severity.Medium).OrderByDescending(i => i.MaxSeverity).ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToList();
+            int n = top.Count + items.Count;
+            var wrap = new StackPanel { Spacing = 4 };
+            if (n == 0) return wrap;
+
+            var list = new StackPanel { Spacing = 6, IsVisible = false, Margin = new Thickness(0, 4, 0, 2) };
+            foreach (var x in top) list.Children.Add(Line(x.Severity, "패키지", new[] { x }));
+            const int max = 30;
+            foreach (var i in items.Take(max))
+                list.Children.Add(Line(i.MaxSeverity, Short(i.Path, r.VpmName), i.Findings.Where(x => x.Severity >= Severity.Medium).OrderByDescending(x => x.Severity)));
+            if (items.Count > max) list.Children.Add(Ui.Text("외 " + (items.Count - max) + "개 파일", "faint"));
+
+            int high = top.Count(x => x.Severity >= Severity.High) + items.Count(i => i.MaxSeverity >= Severity.High);
+            string label = "위험·주의 " + n + "개 보기" + (high > 0 ? " (위험 " + high + ")" : "");
+            var toggle = Ui.Button(label, "link");
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            toggle.Click += (_, _) =>
+            {
+                list.IsVisible = !list.IsVisible;
+                toggle.Content = list.IsVisible ? "접기" : label;
+            };
+            wrap.Children.Add(toggle);
+            wrap.Children.Add(list);
+            return wrap;
+        }
+
+        /// <summary>A path inside the package, without the "Packages/(name)/" every file of it starts with.</summary>
+        static string Short(string path, string name)
+        {
+            var prefix = "Packages/" + name + "/";
+            return !string.IsNullOrEmpty(name) && path != null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? path.Substring(prefix.Length) : path;
+        }
+
+        static Control Line(Severity s, string where, IEnumerable<Finding> findings)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+            var chip = Ui.Chip(s);
+            chip.VerticalAlignment = VerticalAlignment.Top;
+            chip.Margin = new Thickness(0, 1, 8, 0);
+            g.Children.Add(chip);
+            var col = new StackPanel { Spacing = 1 };
+            col.Children.Add(Ui.Text(where, fg: Ui.Ink, size: 12, wrap: true));
+            foreach (var x in findings.GroupBy(x => x.Title).Select(gr => gr.First()).Take(4))
+            {
+                var t = Ui.Text(x.Title + (x.Line > 0 ? "  (" + x.Line + "번째 줄" + (x.MoreLines.Count > 0 ? " 외 " + x.MoreLines.Count + "곳" : "") + ")" : ""), "sub", wrap: true);
+                if (!string.IsNullOrEmpty(x.Detail)) ToolTip.SetTip(t, x.Detail);
+                col.Children.Add(t);
+            }
+            Grid.SetColumn(col, 1);
+            g.Children.Add(col);
+            return g;
+        }
+
         static Control Row(Checked f)
         {
             var pv = f.Step.Package;
@@ -188,6 +248,7 @@ namespace HaetaePm.App
                 body.Children.Add(Ui.Text((same ? "✓ " : "") + (from?.Title ?? "") + (host.Length > 0 ? "   ·   " + host : ""), "sub", same ? Ui.Good : null));
             }
 
+            if (f.Report != null) body.Children.Add(Flagged(f.Report));
             Grid.SetColumn(body, 1);
             g.Children.Add(body);
 

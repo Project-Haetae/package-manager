@@ -242,6 +242,15 @@ namespace HaetaePm.App
             tabs.Children.Add(Tab("설치됨", p.Installed.Count, Page.Installed, 0));
             tabs.Children.Add(Tab("추가하기", -1, Page.Add, 1));
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, 0, 0) };
+            var last = p.Exists ? Backups.Undoable(paths, p, out _) : null;
+            if (last != null)
+            {
+                var undo = Ui.Button("되돌리기", "ghost small");
+                ToolTip.SetTip(undo, "마지막 작업 전으로: " + last.Summary);
+                undo.IsEnabled = !busy && !open;
+                undo.Click += async (_, _) => await Undo(last);
+                actions.Children.Add(undo);
+            }
             var refresh = Ui.Button("목록 새로 고침", "ghost small");
             ToolTip.SetTip(refresh, "저장소에서 최신 패키지 목록을 받아 옵니다");
             refresh.IsEnabled = !busy;
@@ -488,6 +497,17 @@ namespace HaetaePm.App
                 {
                     var v = versions[Math.Max(0, pick.SelectedIndex)].Version;
                     if (have?.Version != null && v.Equals(have.Version)) { await Dialogs.Message(overlay, "이미 설치된 버전입니다", new[] { "다른 버전을 고르세요." }); return; }
+                    var title = have != null ? PkgTitle(have) : info?.Title ?? name;
+                    var notes = new List<string>();
+                    if (have?.Version != null && v < have.Version)
+                        notes.Add("예전 버전으로 바꿉니다 (" + have.Version + " → " + v + "). 예전 버전에는 나중에 고쳐진 문제가 남아 있을 수 있습니다.");
+                    if (v.IsPrerelease)
+                        notes.Add("미리보기 버전입니다. 아직 시험 중인 버전이라 문제가 있을 수 있습니다.");
+                    if (notes.Count > 0)
+                    {
+                        notes.Add("다른 패키지와 맞지 않으면 설치하기 전에 알려 드립니다.");
+                        if (!await Dialogs.Confirm(overlay, title + " " + v + "(으)로 바꿀까요?", string.Join("\n", notes), "계속")) return;
+                    }
                     await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
                 };
                 bar.Children.Add(go);
@@ -610,13 +630,40 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                await Task.Run(() => Installer.Remove(ProjectState.Load(p.Path), plan, new InstallOptions { Paths = paths }));
+                p.Installed.TryGetValue(name, out var gone);
+                var summary = "제거: " + title + (gone?.Version != null ? " " + gone.Version : "");
+                await Task.Run(() => Installer.Remove(ProjectState.Load(p.Path), plan, new InstallOptions { Paths = paths, Summary = summary }));
                 expanded = null;
                 Toast(title + "을(를) 지웠습니다.");
             }
             catch (Exception e)
             {
                 await Dialogs.Message(overlay, "지우지 못했습니다", new[] { e.Message, "프로젝트는 원래 상태로 되돌렸습니다." });
+            }
+            finally
+            {
+                busy = false;
+                await LoadAll(p.Path);
+            }
+        }
+
+        async Task Undo(Backup last)
+        {
+            var p = current;
+            if (p == null || busy) return;
+            var when = last.Time == default ? "" : (last.Time.Date == DateTime.Today ? last.Time.ToString("HH:mm") : last.Time.ToString("M월 d일 HH:mm")) + "   ";
+            if (!await Dialogs.Confirm(overlay, "마지막 작업을 되돌릴까요?",
+                when + last.Summary + "\n\n이 작업 전의 패키지와 vpm-manifest.json으로 돌아갑니다. 지금 상태도 백업에 남기므로, 되돌린 것을 다시 되돌릴 수 있습니다.", "되돌리기")) return;
+            busy = true;
+            try
+            {
+                await Task.Run(() => Backups.Undo(ProjectState.Load(p.Path), last, new InstallOptions { Paths = paths }));
+                expanded = null;
+                Toast("되돌렸습니다: " + last.Summary);
+            }
+            catch (Exception e)
+            {
+                await Dialogs.Message(overlay, "되돌리지 못했습니다", new[] { e.Message, "프로젝트는 원래 상태로 두었습니다." });
             }
             finally
             {
