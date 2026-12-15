@@ -511,6 +511,11 @@ namespace HaetaePm.App
                     await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
                 };
                 bar.Children.Add(go);
+                var look = Ui.Button("검사만 하기", "ghost small");
+                ToolTip.SetTip(look, "고른 버전을 받아서 메모리에서 검사만 합니다. 설치하지 않습니다.");
+                look.IsEnabled = !busy;
+                look.Click += async (_, _) => await CheckOnly(versions[Math.Max(0, pick.SelectedIndex)]);
+                bar.Children.Add(look);
             }
             if (have != null)
             {
@@ -644,6 +649,27 @@ namespace HaetaePm.App
             {
                 busy = false;
                 await LoadAll(p.Path);
+            }
+        }
+
+        /// <summary>Fetches one version into memory and shows the full report. Nothing is written to the project.</summary>
+        async Task CheckOnly(PackageVersion pv)
+        {
+            if (busy) return;
+            busy = true;
+            try
+            {
+                overlay.Progress("받아서 검사하는 중", "설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다.");
+                var plan = new Plan { Target = pv.Name };
+                plan.Steps.Add(new PlanStep { Package = pv, Direct = true, Why = "" });
+                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
+                var files = await Task.Run(() => Installer.Prepare(plan, o));
+                await ReportView.Show(overlay, files[0]);
+            }
+            finally
+            {
+                if (!overlay.Asking) overlay.Close(0);
+                busy = false;
             }
         }
 

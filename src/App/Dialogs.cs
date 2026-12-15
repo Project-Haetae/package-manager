@@ -144,7 +144,7 @@ namespace HaetaePm.App
             CheckBox accept = null;
             if (!anyError && consent)
             {
-                panel.Children.Add(Ui.Text("판단하기 어렵다면, 배포처가 공식 페이지인지 확인하고 Haetae의 '받아서 검사'와 '실행해 보기'로 자세히 확인하세요.", "sub", wrap: true));
+                panel.Children.Add(Ui.Text("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요.", "sub", wrap: true));
                 accept = new CheckBox { Content = "위험 표시를 확인했고, 그래도 설치합니다", Margin = new Thickness(0, 6, 0, 0) };
                 panel.Children.Add(accept);
             }
@@ -159,69 +159,33 @@ namespace HaetaePm.App
             panel.Children.Add(row);
             cancel.Click += (_, _) => ov.Close(0);
             install.Click += (_, _) => ov.Close(accept?.IsChecked == true ? 2 : 1);
-            return ov.Show(panel, 700);
+            return ov.Show(panel, 860);
         }
 
         /// <summary>
-        /// Which files (and package-level checks) made the grade, folded away behind one link: the same 위험·주의 list
-        /// Haetae shows, so the decision can be made here without opening Unity.
+        /// Everything the static check found, folded away behind one link (built when first opened): capabilities with
+        /// what is normal and suspicious, then each file with its reasons and code. Enough to decide without Unity.
         /// </summary>
         static Control Flagged(ScanReport r)
         {
-            var top = r.PackageFindings.Where(x => x.Severity >= Severity.Medium).ToList();
-            var items = r.Items.Where(i => i.MaxSeverity >= Severity.Medium).OrderByDescending(i => i.MaxSeverity).ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToList();
-            int n = top.Count + items.Count;
+            int n = r.PackageFindings.Count(x => x.Severity >= Severity.Medium) + r.Items.Count(i => i.MaxSeverity >= Severity.Medium);
+            int high = r.PackageFindings.Count(x => x.Severity >= Severity.High) + r.Items.Count(i => i.MaxSeverity >= Severity.High);
             var wrap = new StackPanel { Spacing = 4 };
             if (n == 0) return wrap;
-
-            var list = new StackPanel { Spacing = 6, IsVisible = false, Margin = new Thickness(0, 4, 0, 2) };
-            foreach (var x in top) list.Children.Add(Line(x.Severity, "패키지", new[] { x }));
-            const int max = 30;
-            foreach (var i in items.Take(max))
-                list.Children.Add(Line(i.MaxSeverity, Short(i.Path, r.VpmName), i.Findings.Where(x => x.Severity >= Severity.Medium).OrderByDescending(x => x.Severity)));
-            if (items.Count > max) list.Children.Add(Ui.Text("외 " + (items.Count - max) + "개 파일", "faint"));
-
-            int high = top.Count(x => x.Severity >= Severity.High) + items.Count(i => i.MaxSeverity >= Severity.High);
-            string label = "위험·주의 " + n + "개 보기" + (high > 0 ? " (위험 " + high + ")" : "");
+            var holder = new Border { IsVisible = false, Margin = new Thickness(0, 6, 0, 4) };
+            string label = "자세히 보기: 위험·주의 " + n + "개" + (high > 0 ? " (위험 " + high + ")" : "");
             var toggle = Ui.Button(label, "link");
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             toggle.Click += (_, _) =>
             {
-                list.IsVisible = !list.IsVisible;
-                toggle.Content = list.IsVisible ? "접기" : label;
+                if (holder.Child == null) holder.Child = ReportView.Body(r, r.VpmName);
+                holder.IsVisible = !holder.IsVisible;
+                toggle.Content = holder.IsVisible ? "접기" : label;
             };
             wrap.Children.Add(toggle);
-            wrap.Children.Add(list);
+            wrap.Children.Add(holder);
             return wrap;
         }
-
-        /// <summary>A path inside the package, without the "Packages/(name)/" every file of it starts with.</summary>
-        static string Short(string path, string name)
-        {
-            var prefix = "Packages/" + name + "/";
-            return !string.IsNullOrEmpty(name) && path != null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? path.Substring(prefix.Length) : path;
-        }
-
-        static Control Line(Severity s, string where, IEnumerable<Finding> findings)
-        {
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-            var chip = Ui.Chip(s);
-            chip.VerticalAlignment = VerticalAlignment.Top;
-            chip.Margin = new Thickness(0, 1, 8, 0);
-            g.Children.Add(chip);
-            var col = new StackPanel { Spacing = 1 };
-            col.Children.Add(Ui.Text(where, fg: Ui.Ink, size: 12, wrap: true));
-            foreach (var x in findings.GroupBy(x => x.Title).Select(gr => gr.First()).Take(4))
-            {
-                var t = Ui.Text(x.Title + (x.Line > 0 ? "  (" + x.Line + "번째 줄" + (x.MoreLines.Count > 0 ? " 외 " + x.MoreLines.Count + "곳" : "") + ")" : ""), "sub", wrap: true);
-                if (!string.IsNullOrEmpty(x.Detail)) ToolTip.SetTip(t, x.Detail);
-                col.Children.Add(t);
-            }
-            Grid.SetColumn(col, 1);
-            g.Children.Add(col);
-            return g;
-        }
-
         static Control Row(Checked f)
         {
             var pv = f.Step.Package;
@@ -233,20 +197,13 @@ namespace HaetaePm.App
             title.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : "새로 설치  " + pv.Version, "sub"));
             body.Children.Add(title);
             if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != "선택한 패키지") body.Children.Add(Ui.Text(f.Step.Why, "faint"));
-            bool official = f.TrustedOfficial && f.Verdict >= Severity.High;
-            if (official)
-                body.Children.Add(Ui.Text("✓ VRChat 공식 저장소   ·   목록의 해시와 같은 파일   ·   " + Ui.Host(pv.Zip), "sub", Ui.Good));
+            bool official = ReportView.Calm(f);
+            if (official) body.Children.Add(ReportView.Source(f));
             body.Children.Add(f.Error != null
                 ? Ui.Text(f.Error, fg: Ui.SevBrush(Severity.High), wrap: true)
                 : Ui.Text(Ui.Headline(f.Report), fg: official ? Ui.Sub : f.Verdict >= Severity.Medium ? Ui.SevBrush(f.Verdict) : Ui.Sub, wrap: true));
-            if (f.Report != null && !official)
-            {
-                // where the file came from: the cache, or the listing's host in ASCII so a look-alike name can't pass
-                var from = f.Report.PackageFindings.FirstOrDefault(x => x.RuleId == "vcc.fetch.from");
-                var host = Ui.Host(pv.Zip);
-                bool same = from != null && from.Title == "목록의 해시와 같은 파일" && !f.Report.PackageFindings.Any(x => x.RuleId == "vcc.fetch.sha" || x.RuleId == "pm.pin");
-                body.Children.Add(Ui.Text((same ? "✓ " : "") + (from?.Title ?? "") + (host.Length > 0 ? "   ·   " + host : ""), "sub", same ? Ui.Good : null));
-            }
+            // where the file came from: the cache, or the listing's host in ASCII so a look-alike name can't pass
+            if (f.Report != null && !official) body.Children.Add(ReportView.Source(f));
 
             if (f.Report != null) body.Children.Add(Flagged(f.Report));
             Grid.SetColumn(body, 1);

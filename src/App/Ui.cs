@@ -105,7 +105,7 @@ namespace HaetaePm.App
         }
 
         // What a capability is, in a few words (same words as Haetae's summary).
-        static readonly Dictionary<Category, string> Noun = new Dictionary<Category, string>
+        public static readonly Dictionary<Category, string> Noun = new Dictionary<Category, string>
         {
             { Category.AutoRun, "가져오자마자 실행" }, { Category.Network, "인터넷 통신" }, { Category.Process, "다른 프로그램·레지스트리" },
             { Category.Native, "네이티브 코드" }, { Category.DynamicCode, "실행 중에 불러오는 코드" }, { Category.FileSystem, "프로젝트 밖 파일" },
