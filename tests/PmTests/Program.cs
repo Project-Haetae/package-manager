@@ -41,6 +41,7 @@ static class Program
             Run("official SDK: no checkbox, still 위험", OfficialExempt);
             Run("plan: update several at once", PlanMany);
             Run("undo the last change, and undo the undo", Undo);
+            Run("every string of the app has Japanese", Japanese);
         }
         finally
         {
@@ -49,6 +50,43 @@ static class Program
         Console.WriteLine();
         Console.WriteLine(failed == 0 ? "PM ALL PASS (" + passed + ")" : "PM FAIL: " + failed + " of " + (failed + passed));
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Every L.T("...") in the app's code has a Japanese line (in loc/ja.tsv or Haetae's own table), and the language
+    /// switch really changes the text. A string added without a translation fails here, as Haetae's loc-check does.
+    /// </summary>
+    static void Japanese()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "src", "App"))) dir = dir.Parent;
+        Ok(dir != null, "source folder found");
+        var rx = new System.Text.RegularExpressions.Regex(@"L\.T\(""((?:[^""\\]|\\.)*)""\)");
+        var missing = new List<string>();
+        int n = 0;
+        foreach (var file in Directory.GetFiles(Path.Combine(dir.FullName, "src"), "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)) continue;
+            foreach (System.Text.RegularExpressions.Match m in rx.Matches(File.ReadAllText(file)))
+            {
+                n++;
+                var key = System.Text.RegularExpressions.Regex.Unescape(m.Groups[1].Value);
+                if (!L.Has(key)) missing.Add(Path.GetFileName(file) + ": " + key);
+            }
+        }
+        Ok(n > 200, "strings found (" + n + ")");
+        Ok(missing.Count == 0, "untranslated: " + string.Join(" | ", missing.Distinct().Take(10)));
+
+        var keep = Loc.Current;
+        try
+        {
+            Loc.Current = Lang.Japanese;
+            Ok(L.T("되돌리기") == "元に戻す", "app's own table");
+            Ok(L.T("위험") == "危険", "falls back to Haetae's table");
+            Loc.Current = Lang.Korean;
+            Ok(L.T("되돌리기") == "되돌리기", "Korean stays Korean");
+        }
+        finally { Loc.Current = keep; }
     }
 
     /// <summary>Reads this PC's VCC data (read only) and prints counts, to see real listings parse.</summary>

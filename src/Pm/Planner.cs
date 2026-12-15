@@ -37,7 +37,7 @@ namespace HaetaePm
             var chosen = new Dictionary<string, PackageVersion>(StringComparer.Ordinal);
             var why = new Dictionary<string, string>(StringComparer.Ordinal);
             var queue = new Queue<string>();
-            foreach (var t in targets.Keys) { queue.Enqueue(t); why[t] = "선택한 패키지"; }
+            foreach (var t in targets.Keys) { queue.Enqueue(t); why[t] = L.T("선택한 패키지"); }
             var failed = new HashSet<string>(StringComparer.Ordinal);
 
             for (int guard = 0; queue.Count > 0 && guard < 500; guard++)
@@ -49,9 +49,9 @@ namespace HaetaePm
                 if (targets.TryGetValue(n, out exact) && exact != null)
                 {
                     pick = cat.Find(n, exact);
-                    if (pick == null) { plan.Errors.Add(n + " " + exact + " 버전을 저장소에서 찾지 못했습니다."); continue; }
+                    if (pick == null) { plan.Errors.Add(n + " " + exact + L.T(" 버전을 저장소에서 찾지 못했습니다.")); continue; }
                     var broken = ranges.Where(r => !r.Range.Satisfies(exact)).ToList();
-                    if (broken.Count > 0) { plan.Errors.Add(n + " " + exact + "은(는) " + string.Join(", ", broken.Select(b => b.From + "의 요구(" + b.Range + ")")) + "와 맞지 않습니다."); continue; }
+                    if (broken.Count > 0) { plan.Errors.Add(n + " " + exact + L.T("은(는) ") + string.Join(", ", broken.Select(b => b.From + L.T("의 요구(") + b.Range + ")")) + L.T("와 맞지 않습니다.")); continue; }
                 }
                 else
                 {
@@ -62,7 +62,7 @@ namespace HaetaePm
                     var versions = cat.Versions(n);
                     if (versions.Count == 0)
                     {
-                        if (failed.Add(n)) plan.Errors.Add(n + "을(를) 제공하는 저장소가 없습니다" + (why.ContainsKey(n) ? " (" + why[n] + ")" : "") + ".");
+                        if (failed.Add(n)) plan.Errors.Add(n + L.T("을(를) 제공하는 저장소가 없습니다") + (why.ContainsKey(n) ? " (" + why[n] + ")" : "") + ".");
                         continue;
                     }
                     bool pre = prerelease || ranges.Any(r => r.Range.MentionsPrerelease);
@@ -72,8 +72,8 @@ namespace HaetaePm
                     {
                         if (failed.Add(n))
                             plan.Errors.Add(fitting.Count > 0
-                                ? n + "의 맞는 버전은 이 프로젝트의 Unity(" + proj.UnityVersion + ")보다 새 Unity가 필요합니다."
-                                : n + ": " + string.Join(", ", ranges.Select(r => r.From + "의 요구(" + r.Range + ")")) + "를 모두 만족하는 버전이 없습니다.");
+                                ? n + L.T("의 맞는 버전은 이 프로젝트의 Unity(") + proj.UnityVersion + L.T(")보다 새 Unity가 필요합니다.")
+                                : n + ": " + string.Join(", ", ranges.Select(r => r.From + L.T("의 요구(") + r.Range + ")")) + L.T("를 모두 만족하는 버전이 없습니다."));
                         continue;
                     }
                 }
@@ -83,8 +83,8 @@ namespace HaetaePm
                 foreach (var d in pick.Deps)
                 {
                     VersionRange r;
-                    if (!VersionRange.TryParse(d.Value, out r)) { plan.Errors.Add(pick + "의 의존성 " + d.Key + " 범위(" + d.Value + ")를 읽을 수 없습니다."); continue; }
-                    if (!why.ContainsKey(d.Key)) why[d.Key] = pick.Title + "에 필요";
+                    if (!VersionRange.TryParse(d.Value, out r)) { plan.Errors.Add(pick + L.T("의 의존성 ") + d.Key + L.T(" 범위(") + d.Value + L.T(")를 읽을 수 없습니다.")); continue; }
+                    if (!why.ContainsKey(d.Key)) why[d.Key] = pick.Title + L.T("에 필요");
                     PackageVersion c;
                     InstalledPackage have;
                     if (chosen.TryGetValue(d.Key, out c)) { if (!r.Satisfies(c.Version)) queue.Enqueue(d.Key); }
@@ -92,7 +92,7 @@ namespace HaetaePm
                 }
                 // installed packages that pin this one differently are already in "ranges"
             }
-            if (queue.Count > 0) plan.Errors.Add("의존성을 정리하지 못했습니다 (서로 맞지 않는 요구가 반복됩니다).");
+            if (queue.Count > 0) plan.Errors.Add(L.T("의존성을 정리하지 못했습니다 (서로 맞지 않는 요구가 반복됩니다)."));
 
             // order: dependencies before what needs them
             var done = new HashSet<string>(StringComparer.Ordinal);
@@ -116,9 +116,9 @@ namespace HaetaePm
             {
                 List<Repository> shared;
                 if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
-                    plan.Notes.Add(s.Package.Name + "은(는) 여러 저장소(" + string.Join(", ", shared) + ")가 제공합니다. " + s.Package.Repo + "의 것을 설치합니다.");
+                    plan.Notes.Add(s.Package.Name + L.T("은(는) 여러 저장소(") + string.Join(", ", shared) + L.T(")가 제공합니다. ") + s.Package.Repo + L.T("의 것을 설치합니다."));
                 if (s.Package.LegacyFolders.Count + s.Package.LegacyFiles.Count > 0)
-                    plan.Notes.Add(s.Package.Title + "은(는) 예전 파일을 지우라고 적어 두었지만, 여기서는 지우지 않습니다: " + string.Join(", ", s.Package.LegacyFolders.Concat(s.Package.LegacyFiles).Take(5)));
+                    plan.Notes.Add(s.Package.Title + L.T("은(는) 예전 파일을 지우라고 적어 두었지만, 여기서는 지우지 않습니다: ") + string.Join(", ", s.Package.LegacyFolders.Concat(s.Package.LegacyFiles).Take(5)));
             }
             return plan;
         }
@@ -126,9 +126,9 @@ namespace HaetaePm
         public static Plan ForRemove(ProjectState proj, string name)
         {
             var plan = new Plan { Target = name, Remove = true };
-            if (!proj.Installed.ContainsKey(name)) { plan.Errors.Add(name + "은(는) 이 프로젝트에 설치되어 있지 않습니다."); return plan; }
+            if (!proj.Installed.ContainsKey(name)) { plan.Errors.Add(name + L.T("은(는) 이 프로젝트에 설치되어 있지 않습니다.")); return plan; }
             var users = proj.Installed.Values.Where(p => p.Name != name && p.Deps.ContainsKey(name)).Select(p => p.Title).ToList();
-            if (users.Count > 0) plan.Errors.Add(string.Join(", ", users) + "이(가) 이 패키지를 쓰고 있어서 지울 수 없습니다. 그 패키지를 먼저 지우세요.");
+            if (users.Count > 0) plan.Errors.Add(string.Join(", ", users) + L.T("이(가) 이 패키지를 쓰고 있어서 지울 수 없습니다. 그 패키지를 먼저 지우세요."));
             return plan;
         }
 
@@ -150,7 +150,7 @@ namespace HaetaePm
                 if (!p.Deps.TryGetValue(name, out r) || !VersionRange.TryParse(r, out vr)) continue;
                 if (now?.Version != null && !now.MissingFolder && !vr.Satisfies(now.Version))
                 {
-                    var note = p.Title + "은(는) " + name + " " + vr + "을(를) 요구하지만, 이미 " + now.Version + "이(가) 설치되어 있어 지금도 맞지 않는 상태입니다.";
+                    var note = p.Title + L.T("은(는) ") + name + " " + vr + L.T("을(를) 요구하지만, 이미 ") + now.Version + L.T("이(가) 설치되어 있어 지금도 맞지 않는 상태입니다.");
                     if (plan != null && !plan.Notes.Contains(note)) plan.Notes.Add(note);
                     continue;
                 }

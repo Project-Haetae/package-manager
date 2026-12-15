@@ -16,6 +16,7 @@ namespace HaetaePm.App
                 if (args[i] == "--vcc") Paths.VccFolder = args[++i];
                 else if (args[i] == "--data") Paths.DataFolder = args[++i];
             }
+            Language.Load(Paths);
             AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime(args);
         }
     }

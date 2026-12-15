@@ -36,7 +36,7 @@ namespace HaetaePm
         {
             var s = new ProjectState { Path = System.IO.Path.GetFullPath(path) };
             s.Exists = Directory.Exists(System.IO.Path.Combine(s.Path, "Assets")) && Directory.Exists(s.PackagesDir);
-            if (!s.Exists) { s.Problem = "Unity 프로젝트 폴더가 아니거나 없습니다."; return s; }
+            if (!s.Exists) { s.Problem = L.T("Unity 프로젝트 폴더가 아니거나 없습니다."); return s; }
             try
             {
                 var pv = System.IO.Path.Combine(s.Path, "ProjectSettings", "ProjectVersion.txt");
@@ -50,7 +50,7 @@ namespace HaetaePm
             {
                 s.Manifest = s.IsVpm ? JsonNode.Parse(File.ReadAllText(s.ManifestPath, Encoding.UTF8)) as JsonObject : null;
             }
-            catch (Exception e) { s.Problem = "vpm-manifest.json을 읽지 못했습니다: " + e.Message; }
+            catch (Exception e) { s.Problem = L.T("vpm-manifest.json을 읽지 못했습니다: ") + e.Message; }
             s.Manifest ??= new JsonObject();
             var direct = s.Manifest["dependencies"] as JsonObject;
             var locked = s.Manifest["locked"] as JsonObject;

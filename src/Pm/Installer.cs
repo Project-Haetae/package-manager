@@ -65,7 +65,7 @@ namespace HaetaePm
                 list.Add(c);
                 try
                 {
-                    o.Progress?.Invoke(pv.Title + " " + pv.Version + " 받아서 검사하는 중…");
+                    o.Progress?.Invoke(pv.Title + " " + pv.Version + L.T(" 받아서 검사하는 중…"));
                     var got = o.Fetch != null ? o.Fetch(pv) : VpmFetch.Get(pv.ForFetch(), new FetchOptions { VccFolder = o.Paths.VccFolder }, o.Progress);
                     c.Zip = got.Zip;
                     c.Sha = VpmFetch.Sha256Hex(got.Zip);
@@ -75,10 +75,10 @@ namespace HaetaePm
                         c.Report.PackageFindings.Insert(0, new Finding
                         {
                             RuleId = "pm.pin", Severity = Severity.High, Category = Category.Other,
-                            Title = "전에 설치한 같은 버전과 파일이 다름",
-                            Detail = "이 버전은 전에 다른 파일로 설치되었습니다. 배포한 쪽이 같은 버전 번호로 파일을 바꿨거나, 누군가 중간에서 파일을 바꿨을 수 있습니다.\n전에 본 해시: " + known + "\n지금 파일: " + c.Sha,
+                            Title = L.T("전에 설치한 같은 버전과 파일이 다름"),
+                            Detail = L.T("이 버전은 전에 다른 파일로 설치되었습니다. 배포한 쪽이 같은 버전 번호로 파일을 바꿨거나, 누군가 중간에서 파일을 바꿨을 수 있습니다.\n전에 본 해시: ") + known + L.T("\n지금 파일: ") + c.Sha,
                         });
-                    if (!c.Report.IsVpm) c.Error = "VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).";
+                    if (!c.Report.IsVpm) c.Error = L.T("VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).");
                 }
                 catch (Exception e) { c.Error = e.Message; }
             }
@@ -88,23 +88,23 @@ namespace HaetaePm
         public static void Apply(ProjectState proj, Plan plan, List<Checked> files, InstallOptions o)
         {
             if (!plan.Ok) throw new InvalidOperationException(string.Join("\n", plan.Errors));
-            if (files.Any(f => f.Error != null)) throw new InvalidOperationException("받거나 검사하지 못한 패키지가 있습니다.");
-            if (files.Any(f => f.NeedsConsent) && !o.AcceptHigh) throw new InvalidOperationException("위험 표시가 있는 패키지는 확인한 뒤에만 설치합니다.");
-            if (proj.UnityOpen()) throw new InvalidOperationException("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요.");
+            if (files.Any(f => f.Error != null)) throw new InvalidOperationException(L.T("받거나 검사하지 못한 패키지가 있습니다."));
+            if (files.Any(f => f.NeedsConsent) && !o.AcceptHigh) throw new InvalidOperationException(L.T("위험 표시가 있는 패키지는 확인한 뒤에만 설치합니다."));
+            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
 
-            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? "설치: " + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + (f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + " → " : "") + f.Step.Package.Version)) };
+            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("설치: ") + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + (f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + " → " : "") + f.Step.Package.Version)) };
             try
             {
                 var stage = tx.NewHidden("stage");
                 foreach (var f in files)
                 {
                     var name = f.Step.Package.Name;
-                    o.Progress?.Invoke(name + " 푸는 중…");
+                    o.Progress?.Invoke(name + L.T(" 푸는 중…"));
                     var dir = Path.Combine(stage, name);
                     SafeZip.Extract(f.Zip, dir);
                     // the files must be the package the plan names
                     var pj = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "package.json"), Encoding.UTF8)) as JsonObject;
-                    if (Catalog.Str(pj, "name") != name) throw new InvalidDataException(name + ": zip 안의 package.json 이름이 다릅니다.");
+                    if (Catalog.Str(pj, "name") != name) throw new InvalidDataException(name + L.T(": zip 안의 package.json 이름이 다릅니다."));
                 }
                 int placed = 0;
                 foreach (var f in files)
@@ -139,9 +139,9 @@ namespace HaetaePm
         public static void Remove(ProjectState proj, Plan plan, InstallOptions o)
         {
             if (!plan.Ok || !plan.Remove) throw new InvalidOperationException(string.Join("\n", plan.Errors));
-            if (proj.UnityOpen()) throw new InvalidOperationException("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요.");
+            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
             proj.Installed.TryGetValue(plan.Target, out var gone);
-            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? "제거: " + (gone?.Title ?? plan.Target) + (gone?.Version != null ? " " + gone.Version : "") };
+            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("제거: ") + (gone?.Title ?? plan.Target) + (gone?.Version != null ? " " + gone.Version : "") };
             try
             {
                 tx.TakeOut(plan.Target);
@@ -189,10 +189,10 @@ namespace HaetaePm
 
             string Target(string name)
             {
-                if (!VpmManifest.NameRx.IsMatch(name) || name.Contains("..")) throw new InvalidDataException("패키지 이름이 올바르지 않습니다: " + name);
+                if (!VpmManifest.NameRx.IsMatch(name) || name.Contains("..")) throw new InvalidDataException(L.T("패키지 이름이 올바르지 않습니다: ") + name);
                 var t = Path.GetFullPath(Path.Combine(proj.PackagesDir, name));
                 if (!string.Equals(Path.GetDirectoryName(t), Path.GetFullPath(proj.PackagesDir).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("패키지 폴더 위치가 올바르지 않습니다: " + name);
+                    throw new InvalidDataException(L.T("패키지 폴더 위치가 올바르지 않습니다: ") + name);
                 return t;
             }
 
@@ -200,7 +200,7 @@ namespace HaetaePm
             {
                 var t = Target(name);
                 if (!Directory.Exists(t)) return;
-                if ((new DirectoryInfo(t).Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException(name + " 폴더가 링크라서 건드리지 않았습니다.");
+                if ((new DirectoryInfo(t).Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException(name + L.T(" 폴더가 링크라서 건드리지 않았습니다."));
                 old ??= NewHidden("old");
                 var to = Path.Combine(old, name);
                 Directory.Move(t, to);

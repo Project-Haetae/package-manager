@@ -36,10 +36,10 @@ namespace HaetaePm.App
 
         public static string SevWord(Severity s) => s switch
         {
-            Severity.High => "위험",
-            Severity.Medium => "주의",
-            Severity.Low => "참고",
-            _ => "이상 없음",
+            Severity.High => L.T("위험"),
+            Severity.Medium => L.T("주의"),
+            Severity.Low => L.T("참고"),
+            _ => L.T("이상 없음"),
         };
 
         public static TextBlock Text(string s, string cls = null, IBrush fg = null, double size = 0, bool bold = false, bool wrap = false)
@@ -89,12 +89,12 @@ namespace HaetaePm.App
 
         public static string Ago(DateTime? utc)
         {
-            if (utc == null) return "알 수 없음";
+            if (utc == null) return L.T("알 수 없음");
             var d = DateTime.UtcNow - utc.Value;
-            if (d.TotalMinutes < 2) return "방금";
-            if (d.TotalHours < 1) return (int)d.TotalMinutes + "분 전";
-            if (d.TotalDays < 1) return (int)d.TotalHours + "시간 전";
-            if (d.TotalDays < 60) return (int)d.TotalDays + "일 전";
+            if (d.TotalMinutes < 2) return L.T("방금");
+            if (d.TotalHours < 1) return (int)d.TotalMinutes + L.T("분 전");
+            if (d.TotalDays < 1) return (int)d.TotalHours + L.T("시간 전");
+            if (d.TotalDays < 60) return (int)d.TotalDays + L.T("일 전");
             return utc.Value.ToLocalTime().ToString("yyyy-MM-dd");
         }
 
@@ -105,24 +105,24 @@ namespace HaetaePm.App
         }
 
         // What a capability is, in a few words (same words as Haetae's summary).
-        public static readonly Dictionary<Category, string> Noun = new Dictionary<Category, string>
+        public static Dictionary<Category, string> Noun => new Dictionary<Category, string>
         {
-            { Category.AutoRun, "가져오자마자 실행" }, { Category.Network, "인터넷 통신" }, { Category.Process, "다른 프로그램·레지스트리" },
-            { Category.Native, "네이티브 코드" }, { Category.DynamicCode, "실행 중에 불러오는 코드" }, { Category.FileSystem, "프로젝트 밖 파일" },
-            { Category.Obfuscation, "숨긴 데이터" }, { Category.Credential, "로그인 정보" }, { Category.Overwrite, "덮어쓰기" }, { Category.Executable, "실행 파일" },
+            { Category.AutoRun, L.T("가져오자마자 실행") }, { Category.Network, L.T("인터넷 통신") }, { Category.Process, L.T("다른 프로그램·레지스트리") },
+            { Category.Native, L.T("네이티브 코드") }, { Category.DynamicCode, L.T("실행 중에 불러오는 코드") }, { Category.FileSystem, L.T("프로젝트 밖 파일") },
+            { Category.Obfuscation, L.T("숨긴 데이터") }, { Category.Credential, L.T("로그인 정보") }, { Category.Overwrite, L.T("덮어쓰기") }, { Category.Executable, L.T("실행 파일") },
         };
 
         /// <summary>One line on what a checked package does: package-level problems first, then the capabilities at its worst severity.</summary>
         public static string Headline(ScanReport r)
         {
             var worst = r.Overall;
-            if (worst <= Severity.Low) return "알려진 위험 신호를 찾지 못했습니다.";
+            if (worst <= Severity.Low) return L.T("알려진 위험 신호를 찾지 못했습니다.");
             var top = r.PackageFindings.Where(f => f.Severity == worst).Select(f => f.Title).ToList();
             var cats = r.Items.SelectMany(i => i.Findings).Where(f => f.Severity == worst && Noun.ContainsKey(f.Category)).Select(f => Noun[f.Category]).Distinct().ToList();
             var parts = top.Concat(cats).ToList();
-            var lead = worst == Severity.High ? "위험할 수 있는 기능: " : "확인이 필요한 기능: ";
+            var lead = worst == Severity.High ? L.T("위험할 수 있는 기능: ") : L.T("확인이 필요한 기능: ");
             if (top.Count > 0 && cats.Count == 0) lead = "";
-            return lead + string.Join(", ", parts.Take(4)) + (parts.Count > 4 ? " 외 " + (parts.Count - 4) + "가지" : "");
+            return lead + string.Join(", ", parts.Take(4)) + (parts.Count > 4 ? L.T(" 외 ") + (parts.Count - 4) + L.T("가지") : "");
         }
     }
 }

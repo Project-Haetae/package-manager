@@ -72,24 +72,24 @@ namespace HaetaePm
         {
             why = null;
             var last = List(paths, proj).FirstOrDefault();
-            if (last == null) { why = "되돌릴 작업이 없습니다."; return null; }
+            if (last == null) { why = L.T("되돌릴 작업이 없습니다."); return null; }
             var now = File.Exists(proj.ManifestPath) ? VpmFetch.Sha256Hex(File.ReadAllBytes(proj.ManifestPath)) : "";
-            if (!string.Equals(now, last.After, StringComparison.OrdinalIgnoreCase)) { why = "마지막 작업 뒤에 다른 곳(VCC 등)에서 패키지가 바뀌어 되돌릴 수 없습니다."; return null; }
-            if (last.HadManifest && !File.Exists(last.ManifestPath)) { why = "백업의 vpm-manifest.json이 없습니다."; return null; }
+            if (!string.Equals(now, last.After, StringComparison.OrdinalIgnoreCase)) { why = L.T("마지막 작업 뒤에 다른 곳(VCC 등)에서 패키지가 바뀌어 되돌릴 수 없습니다."); return null; }
+            if (last.HadManifest && !File.Exists(last.ManifestPath)) { why = L.T("백업의 vpm-manifest.json이 없습니다."); return null; }
             foreach (var k in last.Kept)
-                if (!VpmManifest.NameRx.IsMatch(k) || k.Contains("..")) { why = "백업에 올바르지 않은 폴더가 있습니다: " + k; return null; }
+                if (!VpmManifest.NameRx.IsMatch(k) || k.Contains("..")) { why = L.T("백업에 올바르지 않은 폴더가 있습니다: ") + k; return null; }
             return last;
         }
 
         /// <summary>Puts the project back as it was before the last change. Everything taken out goes to a new backup.</summary>
         public static void Undo(ProjectState proj, Backup b, InstallOptions o)
         {
-            if (proj.UnityOpen()) throw new InvalidOperationException("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요.");
+            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
             string why;
             var check = Undoable(o.Paths, proj, out why);
-            if (check == null || check.Dir != b.Dir) throw new InvalidOperationException(why ?? "마지막 작업이 바뀌었습니다. 다시 열어 보세요.");
+            if (check == null || check.Dir != b.Dir) throw new InvalidOperationException(why ?? L.T("마지막 작업이 바뀌었습니다. 다시 열어 보세요."));
 
-            var tx = new Installer.Transaction(proj, o.Paths) { Summary = "되돌리기: " + b.Summary };
+            var tx = new Installer.Transaction(proj, o.Paths) { Summary = L.T("되돌리기: ") + b.Summary };
             try
             {
                 foreach (var n in b.Placed.Except(b.Kept, StringComparer.Ordinal)) tx.TakeOut(n);

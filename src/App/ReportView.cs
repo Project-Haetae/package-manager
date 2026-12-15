@@ -25,18 +25,18 @@ namespace HaetaePm.App
 
         // Help to judge a capability, without changing its grade: [0] where normal tools use it, [1] what should raise
         // suspicion. Same words as Haetae's inspection window (HaetaeWindow.CatGuide); keep the two in step.
-        static readonly Dictionary<Category, string[]> Guide = new Dictionary<Category, string[]>
+        static Dictionary<Category, string[]> Guide => new Dictionary<Category, string[]>
         {
-            { Category.AutoRun,     new[] { "메뉴 등록, 설정 초기화", "다른 프로그램 실행·통신·파일 삭제까지 함" } },
-            { Category.Network,     new[] { "업데이트 확인, 라이선스 인증", "알 수 없는 주소, 디스코드 웹훅, IP 주소로 직접 접속" } },
-            { Category.Process,     new[] { "라이선스 확인용 레지스트리 읽기", "cmd·PowerShell 실행, 시작 프로그램 변경" } },
-            { Category.Native,      new[] { "글꼴·이미지 처리 라이브러리", "기능과 관계없는 DLL, 비공식 배포처" } },
-            { Category.DynamicCode, new[] { "다른 도구와 연동하는 리플렉션", "숨긴 데이터를 풀어서 코드로 불러옴" } },
-            { Category.FileSystem,  new[] { "설정·캐시 저장, 사용자 폴더 위치 확인", "브라우저·디스코드 폴더 접근, 프로젝트 밖 파일 삭제" } },
-            { Category.Obfuscation, new[] { "이미지·글꼴 데이터를 코드에 넣어 둠", "코드나 DLL을 숨겨 둠" } },
-            { Category.Credential,  new[] { "VRChat SDK 자체", "SDK가 아닌 패키지가 토큰·쿠키에 접근" } },
-            { Category.Overwrite,   new[] { "같은 패키지의 업데이트", "SDK나 다른 패키지의 파일을 바꿈" } },
-            { Category.Executable,  new[] { "정상 패키지에서는 거의 없음", "확장자를 바꾼 실행 파일" } },
+            { Category.AutoRun,     new[] { L.T("메뉴 등록, 설정 초기화"), L.T("다른 프로그램 실행·통신·파일 삭제까지 함") } },
+            { Category.Network,     new[] { L.T("업데이트 확인, 라이선스 인증"), L.T("알 수 없는 주소, 디스코드 웹훅, IP 주소로 직접 접속") } },
+            { Category.Process,     new[] { L.T("라이선스 확인용 레지스트리 읽기"), L.T("cmd·PowerShell 실행, 시작 프로그램 변경") } },
+            { Category.Native,      new[] { L.T("글꼴·이미지 처리 라이브러리"), L.T("기능과 관계없는 DLL, 비공식 배포처") } },
+            { Category.DynamicCode, new[] { L.T("다른 도구와 연동하는 리플렉션"), L.T("숨긴 데이터를 풀어서 코드로 불러옴") } },
+            { Category.FileSystem,  new[] { L.T("설정·캐시 저장, 사용자 폴더 위치 확인"), L.T("브라우저·디스코드 폴더 접근, 프로젝트 밖 파일 삭제") } },
+            { Category.Obfuscation, new[] { L.T("이미지·글꼴 데이터를 코드에 넣어 둠"), L.T("코드나 DLL을 숨겨 둠") } },
+            { Category.Credential,  new[] { L.T("VRChat SDK 자체"), L.T("SDK가 아닌 패키지가 토큰·쿠키에 접근") } },
+            { Category.Overwrite,   new[] { L.T("같은 패키지의 업데이트"), L.T("SDK나 다른 패키지의 파일을 바꿈") } },
+            { Category.Executable,  new[] { L.T("정상 패키지에서는 거의 없음"), L.T("확장자를 바꾼 실행 파일") } },
         };
 
         /// <summary>Checking only, nothing installed: the full report in a dialog with one button.</summary>
@@ -45,10 +45,10 @@ namespace HaetaePm.App
             var pv = c.Step.Package;
             var panel = new StackPanel { Spacing = 6 };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            head.Children.Add(c.Error != null ? Ui.Chip("오류", Ui.SevBrush(Severity.High), Brushes.White) : Ui.Chip(c.Verdict));
+            head.Children.Add(c.Error != null ? Ui.Chip(L.T("오류"), Ui.SevBrush(Severity.High), Brushes.White) : Ui.Chip(c.Verdict));
             head.Children.Add(Ui.Text(pv.Title + "  " + pv.Version, size: 15, bold: true));
             panel.Children.Add(head);
-            panel.Children.Add(Ui.Text("검사만 했습니다. 프로젝트에는 아무것도 쓰지 않았고, 받은 파일은 메모리에서만 검사했습니다.", "sub", wrap: true));
+            panel.Children.Add(Ui.Text(L.T("검사만 했습니다. 프로젝트에는 아무것도 쓰지 않았고, 받은 파일은 메모리에서만 검사했습니다."), "sub", wrap: true));
             if (c.Error != null) panel.Children.Add(Ui.Text(c.Error, fg: Ui.SevBrush(Severity.High), wrap: true));
             if (c.Report != null)
             {
@@ -59,7 +59,7 @@ namespace HaetaePm.App
                 panel.Children.Add(body);
             }
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var close = Ui.Button("닫기", "primary");
+            var close = Ui.Button(L.T("닫기"), "primary");
             close.Click += (_, _) => ov.Close(0);
             row.Children.Add(close);
             return ov.Show(panel, 860, row);
@@ -73,9 +73,9 @@ namespace HaetaePm.App
         {
             var pv = c.Step.Package;
             var host = Ui.Host(pv.Zip);
-            if (Calm(c)) return Ui.Text("✓ VRChat 공식 저장소   ·   목록의 해시와 같은 파일   ·   " + host, "sub", Ui.Good);
+            if (Calm(c)) return Ui.Text(L.T("✓ VRChat 공식 저장소   ·   목록의 해시와 같은 파일   ·   ") + host, "sub", Ui.Good);
             var from = c.Report.PackageFindings.FirstOrDefault(x => x.RuleId == "vcc.fetch.from");
-            bool same = from != null && from.Title == "목록의 해시와 같은 파일" && !c.Report.PackageFindings.Any(x => x.RuleId == "vcc.fetch.sha" || x.RuleId == "pm.pin");
+            bool same = from != null && from.Title == L.T("목록의 해시와 같은 파일") && !c.Report.PackageFindings.Any(x => x.RuleId == "vcc.fetch.sha" || x.RuleId == "pm.pin");
             return Ui.Text((same ? "✓ " : "") + (from?.Title ?? "") + (host.Length > 0 ? "   ·   " + host : ""), "sub", same ? Ui.Good : null);
         }
 
@@ -89,7 +89,7 @@ namespace HaetaePm.App
                 root.Children.Add(new Border
                 {
                     BorderBrush = Ui.Good, BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(10, 4),
-                    Child = Ui.Text("VRChat 공식 SDK입니다. 아래의 통신, 네이티브 코드, 로그인 정보 같은 기능은 SDK가 업로드와 로그인에 원래 쓰는 것입니다. 등급은 검사 결과 그대로입니다.", "sub", wrap: true),
+                    Child = Ui.Text(L.T("VRChat 공식 SDK입니다. 아래의 통신, 네이티브 코드, 로그인 정보 같은 기능은 SDK가 업로드와 로그인에 원래 쓰는 것입니다. 등급은 검사 결과 그대로입니다."), "sub", wrap: true),
                 });
 
             // capabilities: the worst grade of each, and how many files have it
@@ -103,7 +103,7 @@ namespace HaetaePm.App
             if (caps.Count > 0)
             {
                 var cs = new StackPanel { Spacing = 5 };
-                cs.Children.Add(Ui.Text("하는 일", "label"));
+                cs.Children.Add(Ui.Text(L.T("하는 일"), "label"));
                 foreach (var kv in caps.OrderByDescending(k => k.Value.worst).ThenByDescending(k => k.Value.files))
                 {
                     var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
@@ -112,9 +112,9 @@ namespace HaetaePm.App
                     chip.Margin = new Thickness(0, 1, 8, 0);
                     line.Children.Add(chip);
                     var col = new StackPanel { Spacing = 1 };
-                    col.Children.Add(Ui.Text(Ui.Noun[kv.Key] + "   ·   파일 " + kv.Value.files + "개", fg: Ui.Ink));
+                    col.Children.Add(Ui.Text(Ui.Noun[kv.Key] + L.T("   ·   파일 ") + kv.Value.files + L.T("개"), fg: Ui.Ink));
                     string[] g;
-                    if (Guide.TryGetValue(kv.Key, out g)) col.Children.Add(Ui.Text("정상: " + g[0] + "   ·   의심: " + g[1], "faint", wrap: true));
+                    if (Guide.TryGetValue(kv.Key, out g)) col.Children.Add(Ui.Text(L.T("정상: ") + g[0] + L.T("   ·   의심: ") + g[1], "faint", wrap: true));
                     Grid.SetColumn(col, 1);
                     line.Children.Add(col);
                     cs.Children.Add(line);
@@ -127,7 +127,7 @@ namespace HaetaePm.App
             if (top.Count > 0)
             {
                 var ps = new StackPanel { Spacing = 5 };
-                ps.Children.Add(Ui.Text("패키지", "label"));
+                ps.Children.Add(Ui.Text(L.T("패키지"), "label"));
                 foreach (var x in top) ps.Children.Add(FindingLine(x));
                 root.Children.Add(ps);
             }
@@ -137,14 +137,14 @@ namespace HaetaePm.App
             if (items.Count > 0)
             {
                 var fs = new StackPanel { Spacing = 0 };
-                fs.Children.Add(new Border { Child = Ui.Text("위험·주의 파일 " + items.Count + "개   (눌러서 이유와 코드 보기)", "label"), Margin = new Thickness(0, 0, 0, 4) });
+                fs.Children.Add(new Border { Child = Ui.Text(L.T("위험·주의 파일 ") + items.Count + L.T("개   (눌러서 이유와 코드 보기)"), "label"), Margin = new Thickness(0, 0, 0, 4) });
                 const int max = 60;
                 foreach (var i in items.Take(max)) fs.Children.Add(FileRow(i, pkgName));
-                if (items.Count > max) fs.Children.Add(Ui.Text("외 " + (items.Count - max) + "개 파일", "faint"));
+                if (items.Count > max) fs.Children.Add(Ui.Text(L.T("외 ") + (items.Count - max) + L.T("개 파일"), "faint"));
                 root.Children.Add(fs);
             }
             if (caps.Count == 0 && top.Count == 0 && items.Count == 0)
-                root.Children.Add(Ui.Text("위험이나 주의로 표시된 파일이 없습니다.", "sub"));
+                root.Children.Add(Ui.Text(L.T("위험이나 주의로 표시된 파일이 없습니다."), "sub"));
             return root;
         }
 
@@ -180,7 +180,7 @@ namespace HaetaePm.App
             head.Children.Add(chip);
             var col = new StackPanel { Spacing = 1 };
             col.Children.Add(Ui.Text(Visible(Short(i.Path, pkgName)), fg: Ui.Ink, wrap: true));
-            col.Children.Add(Ui.Text(string.Join(", ", findings.Select(f => f.Title).Distinct().Take(3)) + (findings.Select(f => f.Title).Distinct().Count() > 3 ? " 외" : ""), "sub", wrap: true));
+            col.Children.Add(Ui.Text(string.Join(", ", findings.Select(f => f.Title).Distinct().Take(3)) + (findings.Select(f => f.Title).Distinct().Count() > 3 ? L.T(" 외") : ""), "sub", wrap: true));
             Grid.SetColumn(col, 1);
             head.Children.Add(col);
             var mark = Ui.Text("⌄", fg: Ui.Faint, size: 13);
@@ -189,7 +189,7 @@ namespace HaetaePm.App
             head.Children.Add(mark);
 
             var detail = new StackPanel { Spacing = 8, Margin = new Thickness(44, 0, 0, 10), IsVisible = false };
-            var button = Ui.Plain(head, Short(i.Path, pkgName) + " 자세히");
+            var button = Ui.Plain(head, Short(i.Path, pkgName) + L.T(" 자세히"));
             button.CornerRadius = new CornerRadius(0);
             button.Click += (_, _) =>
             {
@@ -209,7 +209,7 @@ namespace HaetaePm.App
             foreach (var f in findings.GroupBy(f => f.Title + "\n" + f.Detail).Select(g => g.First()))
             {
                 var s = new StackPanel { Spacing = 1 };
-                var where = f.Line > 0 ? "   " + f.Line + "번째 줄" + (f.MoreLines.Count > 0 ? " 외 " + f.MoreLines.Count + "곳" : "") : "";
+                var where = f.Line > 0 ? "   " + f.Line + L.T("번째 줄") + (f.MoreLines.Count > 0 ? L.T(" 외 ") + f.MoreLines.Count + L.T("곳") : "") : "";
                 s.Children.Add(Ui.Text(f.Title + where, fg: Ui.SevBrush(f.Severity), wrap: true));
                 if (!string.IsNullOrEmpty(f.Detail)) s.Children.Add(Ui.Text(Visible(f.Detail), "sub", wrap: true));
                 if (!string.IsNullOrEmpty(f.Snippet) && f.Line <= 0) s.Children.Add(CodeBlock(new[] { (0, Visible(f.Snippet), true) }));
@@ -218,7 +218,7 @@ namespace HaetaePm.App
             var code = Excerpt(i, findings);
             if (code != null) detail.Children.Add(code);
             else if (i.Kind == ItemKind.ManagedDll || i.Kind == ItemKind.NativeBinary || i.Kind == ItemKind.Executable)
-                detail.Children.Add(Ui.Text("컴파일된 파일이라 코드는 보여 줄 수 없습니다. 위의 이유는 파일 안에서 찾은 호출과 문자열입니다.", "faint", wrap: true));
+                detail.Children.Add(Ui.Text(L.T("컴파일된 파일이라 코드는 보여 줄 수 없습니다. 위의 이유는 파일 안에서 찾은 호출과 문자열입니다."), "faint", wrap: true));
         }
 
         /// <summary>The flagged lines with two lines around each, as plain text (nothing in it is run or rendered).</summary>
@@ -247,13 +247,13 @@ namespace HaetaePm.App
                     rows.Add((n, Visible(t), flagged.Contains(n)));
                     prev = n;
                 }
-                if (show.Count > cap) rows.Add((-1, "… 너무 길어 " + cap + "줄까지만 표시합니다", false));
-                if (!i.ContentComplete) rows.Add((-1, "(파일이 커서 앞부분만 검사했습니다)", false));
+                if (show.Count > cap) rows.Add((-1, L.T("… 너무 길어 ") + cap + L.T("줄까지만 표시합니다"), false));
+                if (!i.ContentComplete) rows.Add((-1, L.T("(파일이 커서 앞부분만 검사했습니다)"), false));
                 holder.Children.Clear();
                 holder.Children.Add(CodeBlock(rows));
                 if (!all && flagged.Count > few)
                 {
-                    var more = Ui.Button("표시된 줄 모두 보기 (" + flagged.Count + "곳, 지금 " + few + "곳)", "link");
+                    var more = Ui.Button(L.T("표시된 줄 모두 보기 (") + flagged.Count + L.T("곳, 지금 ") + few + L.T("곳)"), "link");
                     more.HorizontalAlignment = HorizontalAlignment.Left;
                     more.Click += (_, _) => Render(true);
                     holder.Children.Add(more);

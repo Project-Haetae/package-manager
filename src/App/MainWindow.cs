@@ -1,10 +1,12 @@
 using System;
+using Haetae;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -29,33 +31,35 @@ namespace HaetaePm.App
 
         readonly Overlay overlay;
         readonly StackPanel sideProjects = new StackPanel { Spacing = 2 };
-        readonly Button reposNav = Ui.Plain(null, "저장소");
+        readonly Button reposNav = Ui.Plain(null, L.T("저장소"));
         readonly Border main = new Border();
         readonly StackPanel list = new StackPanel();
         readonly TextBlock resultCount = Ui.Text("", "faint");
-        readonly TextBox search = new TextBox { Watermark = "패키지 이름이나 제작자로 찾기  (Ctrl+F)", Classes = { "search" } };
+        readonly TextBox search = new TextBox { Watermark = L.T("패키지 이름이나 제작자로 찾기  (Ctrl+F)"), Classes = { "search" } };
         readonly TextBlock status = Ui.Text("", "sub");
         readonly TextBlock info = Ui.Text("", "faint");
 
         public MainWindow()
         {
-            Title = "Haetae 패키지 매니저";
+            Title = L.T("Haetae 패키지 매니저");
             Width = 1240; Height = 800; MinWidth = 960; MinHeight = 560;
             overlay = new Overlay(() => ClientSize.Height);
+            // Japanese text in a Japanese font first (Malgun Gothic has kana but not every kanji form)
+            if (L.Japanese) FontFamily = new FontFamily("Yu Gothic UI, Meiryo UI, Malgun Gothic, Segoe UI");
 
             // sidebar: brand, projects, repositories
             var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(16, 16, 16, 18) };
             brand.Children.Add(Ui.Logo(26, Ui.Ink, 5.5));
             var names = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            names.Children.Add(Ui.Text("Haetae 패키지 매니저", bold: true));
-            names.Children.Add(Ui.Text("실험 기능", "faint"));
+            names.Children.Add(Ui.Text(L.T("Haetae 패키지 매니저"), bold: true));
+            names.Children.Add(Ui.Text(L.T("실험 기능"), "faint"));
             brand.Children.Add(names);
 
             var projHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 0, 12, 4) };
-            projHead.Children.Add(Ui.Text("프로젝트", "label"));
-            var add = Ui.Button("+ 추가", "link");
+            projHead.Children.Add(Ui.Text(L.T("프로젝트"), "label"));
+            var add = Ui.Button(L.T("+ 추가"), "link");
             add.Click += async (_, _) => await AddProject();
-            ToolTip.SetTip(add, "Unity 프로젝트 폴더를 직접 추가합니다");
+            ToolTip.SetTip(add, L.T("Unity 프로젝트 폴더를 직접 추가합니다"));
             Grid.SetColumn(add, 1);
             projHead.Children.Add(add);
 
@@ -68,6 +72,7 @@ namespace HaetaePm.App
             var sideFoot = new StackPanel();
             sideFoot.Children.Add(new Border { Height = 1, Background = Ui.Line });
             sideFoot.Children.Add(reposNav);
+            sideFoot.Children.Add(LanguageRow());
             DockPanel.SetDock(sideFoot, Dock.Bottom); side.Children.Add(sideFoot);
             side.Children.Add(sideScroll);
 
@@ -153,13 +158,13 @@ namespace HaetaePm.App
                 var item = Ui.Plain(g, p.Name, sel ? "selected" : null);
                 var col = new StackPanel { Spacing = 2 };
                 col.Children.Add(Ui.Text(p.Name, bold: true, fg: sel ? Ui.Ink : Brush.Parse("#D0D0D0")));
-                col.Children.Add(Ui.Text(!p.Exists ? "폴더를 찾지 못함" : !p.IsVpm ? "VPM 프로젝트가 아님" : "Unity " + ShortUnity(p.UnityVersion) + "  ·  패키지 " + p.Installed.Count, "faint"));
+                col.Children.Add(Ui.Text(!p.Exists ? L.T("폴더를 찾지 못함") : !p.IsVpm ? L.T("VPM 프로젝트가 아님") : "Unity " + ShortUnity(p.UnityVersion) + L.T("  ·  패키지 ") + p.Installed.Count, "faint"));
                 g.Children.Add(col);
                 int ups = p.Exists ? Updates(p).Count : 0;
                 if (ups > 0)
                 {
                     var badge = Ui.Text("↑" + ups, fg: Ui.Good, size: 12, bold: true);
-                    ToolTip.SetTip(badge, "업데이트 " + ups + "개");
+                    ToolTip.SetTip(badge, L.T("업데이트 ") + ups + L.T("개"));
                     Grid.SetColumn(badge, 1);
                     g.Children.Add(badge);
                 }
@@ -174,13 +179,13 @@ namespace HaetaePm.App
                 sideProjects.Children.Add(item);
             }
             if (projects.Count == 0 && loaded)
-                sideProjects.Children.Add(new Border { Padding = new Thickness(12, 6), Child = Ui.Text("VCC에 추가한 프로젝트가 여기에 나옵니다.", "faint", wrap: true) });
+                sideProjects.Children.Add(new Border { Padding = new Thickness(12, 6), Child = Ui.Text(L.T("VCC에 추가한 프로젝트가 여기에 나옵니다."), "faint", wrap: true) });
 
             var rg = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(16, 10) };
-            rg.Children.Add(Ui.Text("저장소", bold: true, fg: page == Page.Repos ? Ui.Ink : Brush.Parse("#D0D0D0")));
+            rg.Children.Add(Ui.Text(L.T("저장소"), bold: true, fg: page == Page.Repos ? Ui.Ink : Brush.Parse("#D0D0D0")));
             int problems = cat.Repos.Count(r => r.Problems.Count > 0);
             var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (problems > 0) right.Children.Add(Ui.Text("문제 " + problems, fg: Ui.Warn, size: 12));
+            if (problems > 0) right.Children.Add(Ui.Text(L.T("문제 ") + problems, fg: Ui.Warn, size: 12));
             right.Children.Add(Ui.Text(cat.Repos.Count.ToString(), "faint"));
             Grid.SetColumn(right, 2);
             rg.Children.Add(right);
@@ -203,11 +208,11 @@ namespace HaetaePm.App
             var logo = Ui.Logo(72, Ui.Faint, 4);
             logo.HorizontalAlignment = HorizontalAlignment.Center;
             s.Children.Add(logo);
-            s.Children.Add(new TextBlock { Text = loaded ? "프로젝트가 없습니다" : "불러오는 중…", FontSize = 18, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center });
+            s.Children.Add(new TextBlock { Text = loaded ? L.T("프로젝트가 없습니다") : L.T("불러오는 중…"), FontSize = 18, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center });
             if (loaded)
             {
-                s.Children.Add(new TextBlock { Text = "VCC에 추가한 Unity 프로젝트가 자동으로 나옵니다. 다른 프로젝트는 직접 추가할 수 있습니다.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Ui.Sub });
-                var b = Ui.Button("프로젝트 추가…", "primary");
+                s.Children.Add(new TextBlock { Text = L.T("VCC에 추가한 Unity 프로젝트가 자동으로 나옵니다. 다른 프로젝트는 직접 추가할 수 있습니다."), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Ui.Sub });
+                var b = Ui.Button(L.T("프로젝트 추가…"), "primary");
                 b.HorizontalAlignment = HorizontalAlignment.Center;
                 b.Margin = new Thickness(0, 8, 0, 0);
                 b.Click += async (_, _) => await AddProject();
@@ -229,13 +234,13 @@ namespace HaetaePm.App
             pathRow.Children.Add(Ui.Text(p.Path, "faint"));
             if (p.Exists)
             {
-                var openFolder = Ui.Button("폴더 열기", "link");
+                var openFolder = Ui.Button(L.T("폴더 열기"), "link");
                 openFolder.Click += (_, _) => OpenFolder(p.Path);
                 pathRow.Children.Add(openFolder);
             }
             head.Children.Add(pathRow);
 
-            var warn = p.Problem ?? (open ? "Unity에서 이 프로젝트가 열려 있습니다. 패키지를 설치하거나 지우려면 먼저 Unity에서 프로젝트를 닫으세요." : null);
+            var warn = p.Problem ?? (open ? L.T("Unity에서 이 프로젝트가 열려 있습니다. 패키지를 설치하거나 지우려면 먼저 Unity에서 프로젝트를 닫으세요.") : null);
             if (warn != null)
                 head.Children.Add(new Border
                 {
@@ -246,26 +251,26 @@ namespace HaetaePm.App
 
             // tabs, with the actions for the tab on the right
             var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(0, 16, 0, 0) };
-            tabs.Children.Add(Tab("설치됨", p.Installed.Count, Page.Installed, 0));
-            tabs.Children.Add(Tab("추가하기", -1, Page.Add, 1));
+            tabs.Children.Add(Tab(L.T("설치됨"), p.Installed.Count, Page.Installed, 0));
+            tabs.Children.Add(Tab(L.T("추가하기"), -1, Page.Add, 1));
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, 0, 0) };
             var last = p.Exists ? Backups.Undoable(paths, p, out _) : null;
             if (last != null)
             {
-                var undo = Ui.Button("되돌리기", "ghost small");
-                ToolTip.SetTip(undo, "마지막 작업 전으로: " + last.Summary);
+                var undo = Ui.Button(L.T("되돌리기"), "ghost small");
+                ToolTip.SetTip(undo, L.T("마지막 작업 전으로: ") + last.Summary);
                 undo.IsEnabled = !busy && !open;
                 undo.Click += async (_, _) => await Undo(last);
                 actions.Children.Add(undo);
             }
-            var refresh = Ui.Button("목록 새로 고침", "ghost small");
-            ToolTip.SetTip(refresh, "저장소에서 최신 패키지 목록을 받아 옵니다");
+            var refresh = Ui.Button(L.T("목록 새로 고침"), "ghost small");
+            ToolTip.SetTip(refresh, L.T("저장소에서 최신 패키지 목록을 받아 옵니다"));
             refresh.IsEnabled = !busy;
             refresh.Click += async (_, _) => await RefreshListings();
             actions.Children.Add(refresh);
             if (page == Page.Installed && ups.Count > 1)
             {
-                var all = Ui.Button("모두 업데이트 (" + ups.Count + ")", "primary small");
+                var all = Ui.Button(L.T("모두 업데이트 (") + ups.Count + ")", "primary small");
                 all.IsEnabled = !busy && !open && p.Exists;
                 all.Click += async (_, _) => await Install(ups.ToDictionary(u => u.have.Name, u => u.latest.Version, StringComparer.Ordinal));
                 actions.Children.Add(all);
@@ -324,7 +329,7 @@ namespace HaetaePm.App
             bool open = p.Exists && p.UnityOpen();
             if (page == Page.Installed)
             {
-                if (p.Installed.Count == 0) { list.Children.Add(Empty("설치된 VPM 패키지가 없습니다", "'추가하기'에서 패키지를 찾아 설치하세요.")); return; }
+                if (p.Installed.Count == 0) { list.Children.Add(Empty(L.T("설치된 VPM 패키지가 없습니다"), L.T("'추가하기'에서 패키지를 찾아 설치하세요."))); return; }
                 var ups = Updates(p).ToDictionary(u => u.have.Name, u => u.latest, StringComparer.Ordinal);
                 // updates first, then by name
                 var rows = p.Installed.Values.OrderBy(ip => ups.ContainsKey(ip.Name) ? 0 : 1).ThenBy(PkgTitle, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -344,8 +349,8 @@ namespace HaetaePm.App
                     .Where(v => q.Length == 0 || v.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (v.DisplayName ?? "").Contains(q, StringComparison.OrdinalIgnoreCase) || (v.Author ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(v => v.Title.TrimStart('[', '('), StringComparer.CurrentCultureIgnoreCase)
                     .ToList();
-                resultCount.Text = q.Length > 0 ? "'" + q + "' 검색 결과 " + rows.Count + "개" : "설치할 수 있는 패키지 " + rows.Count + "개";
-                if (rows.Count == 0) { list.Children.Add(Empty(q.Length > 0 ? "찾는 패키지가 없습니다" : "추가할 수 있는 패키지가 없습니다", q.Length > 0 ? "다른 이름으로 찾아 보거나, 저장소 목록을 새로 고쳐 보세요." : "")); return; }
+                resultCount.Text = q.Length > 0 ? "'" + q + L.T("' 검색 결과 ") + rows.Count + L.T("개") : L.T("설치할 수 있는 패키지 ") + rows.Count + L.T("개");
+                if (rows.Count == 0) { list.Children.Add(Empty(q.Length > 0 ? L.T("찾는 패키지가 없습니다") : L.T("추가할 수 있는 패키지가 없습니다"), q.Length > 0 ? L.T("다른 이름으로 찾아 보거나, 저장소 목록을 새로 고쳐 보세요.") : "")); return; }
                 for (int i = 0; i < rows.Count && i < addShown; i++)
                 {
                     if (i > 0) list.Children.Add(Divider());
@@ -353,7 +358,7 @@ namespace HaetaePm.App
                 }
                 if (rows.Count > addShown)
                 {
-                    var more = Ui.Button((rows.Count - addShown) + "개 더 보기", "link");
+                    var more = Ui.Button((rows.Count - addShown) + L.T("개 더 보기"), "link");
                     more.HorizontalAlignment = HorizontalAlignment.Center;
                     more.Margin = new Thickness(0, 12);
                     more.Click += (_, _) => { addShown += 60; FillList(); };
@@ -408,12 +413,12 @@ namespace HaetaePm.App
             var col = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             var t = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             t.Children.Add(Ui.Text(title, bold: true));
-            if (have != null && have.MissingFolder) t.Children.Add(Ui.Chip("폴더 없음", Ui.Warn, Brushes.Black));
+            if (have != null && have.MissingFolder) t.Children.Add(Ui.Chip(L.T("폴더 없음"), Ui.Warn, Brushes.Black));
             col.Children.Add(t);
             var sub = name;
             if (info?.Repo != null) sub += "   ·   " + RepoName(info.Repo);
-            else if (have != null) sub += "   ·   저장소 목록에 없음";
-            if (have != null && !have.Direct) sub += "   ·   다른 패키지에 필요해서 설치됨";
+            else if (have != null) sub += L.T("   ·   저장소 목록에 없음");
+            if (have != null && !have.Direct) sub += L.T("   ·   다른 패키지에 필요해서 설치됨");
             col.Children.Add(Ui.Text(sub, "faint"));
             g.Children.Add(col);
 
@@ -434,7 +439,7 @@ namespace HaetaePm.App
             var act = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             if (have != null && offer != null)
             {
-                var b = Ui.Button("업데이트", "primary small");
+                var b = Ui.Button(L.T("업데이트"), "primary small");
                 b.IsEnabled = can;
                 var v = offer.Version;
                 b.Click += async (_, _) => await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
@@ -442,13 +447,13 @@ namespace HaetaePm.App
             }
             else if (have == null && offer != null)
             {
-                var b = Ui.Button("설치", "ghost small");
+                var b = Ui.Button(L.T("설치"), "ghost small");
                 b.IsEnabled = can;
                 b.Click += async (_, _) => await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = null });
                 act.Children.Add(b);
             }
-            var chev = Ui.Plain(new TextBlock { Text = isOpen ? "⌃" : "⌄", Foreground = Ui.Sub, FontSize = 14 }, isOpen ? title + " 자세히 닫기" : title + " 자세히 보기", "chev");
-            ToolTip.SetTip(chev, isOpen ? "닫기" : "자세히");
+            var chev = Ui.Plain(new TextBlock { Text = isOpen ? "⌃" : "⌄", Foreground = Ui.Sub, FontSize = 14 }, isOpen ? title + L.T(" 자세히 닫기") : title + L.T(" 자세히 보기"), "chev");
+            ToolTip.SetTip(chev, isOpen ? L.T("닫기") : L.T("자세히"));
             chev.Click += (_, _) => { expanded = isOpen ? null : name; FillList(); };
             act.Children.Add(chev);
             Grid.SetColumn(act, 2);
@@ -475,15 +480,15 @@ namespace HaetaePm.App
             var d = new StackPanel { Spacing = 6, Margin = new Thickness(8, 0, 8, 14) };
             if (!string.IsNullOrWhiteSpace(info?.Description)) d.Children.Add(Ui.Text(info.Description, fg: Brush.Parse("#C4C4C4"), wrap: true));
             var meta = new List<string>();
-            if (!string.IsNullOrWhiteSpace(info?.Author)) meta.Add("제작: " + info.Author);
-            if (info?.Repo != null) meta.Add("저장소: " + RepoName(info.Repo) + (Ui.Host(info.Repo.Url).Length > 0 ? " (" + Ui.Host(info.Repo.Url) + ")" : ""));
-            if (!string.IsNullOrEmpty(info?.Unity)) meta.Add("Unity " + info.Unity + " 이상");
+            if (!string.IsNullOrWhiteSpace(info?.Author)) meta.Add(L.T("제작: ") + info.Author);
+            if (info?.Repo != null) meta.Add(L.T("저장소: ") + RepoName(info.Repo) + (Ui.Host(info.Repo.Url).Length > 0 ? " (" + Ui.Host(info.Repo.Url) + ")" : ""));
+            if (!string.IsNullOrEmpty(info?.Unity)) meta.Add("Unity " + info.Unity + L.T(" 이상"));
             if (meta.Count > 0) d.Children.Add(Ui.Text(string.Join("   ·   ", meta), "sub", wrap: true));
             var deps = info != null ? info.Deps : have?.Deps;
             if (deps != null && deps.Count > 0)
-                d.Children.Add(Ui.Text("함께 필요한 패키지: " + string.Join(", ", deps.Select(kv => (cat.Versions(kv.Key).FirstOrDefault()?.Title ?? kv.Key) + " " + kv.Value)), "sub", wrap: true));
+                d.Children.Add(Ui.Text(L.T("함께 필요한 패키지: ") + string.Join(", ", deps.Select(kv => (cat.Versions(kv.Key).FirstOrDefault()?.Title ?? kv.Key) + " " + kv.Value)), "sub", wrap: true));
             var users = current.Installed.Values.Where(x => x.Name != name && x.Deps.ContainsKey(name)).Select(PkgTitle).ToList();
-            if (users.Count > 0) d.Children.Add(Ui.Text("이 패키지를 쓰는 패키지: " + string.Join(", ", users), "sub", wrap: true));
+            if (users.Count > 0) d.Children.Add(Ui.Text(L.T("이 패키지를 쓰는 패키지: ") + string.Join(", ", users), "sub", wrap: true));
 
             var versions = cat.Versions(name).Where(v => current.UnityAllows(v.Unity)).ToList();
             var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
@@ -492,41 +497,41 @@ namespace HaetaePm.App
                 var pick = new ComboBox
                 {
                     MinWidth = 180, VerticalAlignment = VerticalAlignment.Center,
-                    ItemsSource = versions.Select(v => v.Version + (v.Version.IsPrerelease ? "  (미리보기)" : "") + (have?.Version != null && v.Version.Equals(have.Version) ? "  (지금 버전)" : "")).ToList(),
+                    ItemsSource = versions.Select(v => v.Version + (v.Version.IsPrerelease ? L.T("  (미리보기)") : "") + (have?.Version != null && v.Version.Equals(have.Version) ? L.T("  (지금 버전)") : "")).ToList(),
                 };
                 int def = versions.FindIndex(v => !v.Version.IsPrerelease);
                 pick.SelectedIndex = def < 0 ? 0 : def;
-                bar.Children.Add(Ui.Text("버전", "sub"));
+                bar.Children.Add(Ui.Text(L.T("버전"), "sub"));
                 bar.Children.Add(pick);
-                var go = Ui.Button(have == null ? "이 버전 설치" : "이 버전으로 바꾸기", "ghost small");
+                var go = Ui.Button(have == null ? L.T("이 버전 설치") : L.T("이 버전으로 바꾸기"), "ghost small");
                 go.IsEnabled = can;
                 go.Click += async (_, _) =>
                 {
                     var v = versions[Math.Max(0, pick.SelectedIndex)].Version;
-                    if (have?.Version != null && v.Equals(have.Version)) { await Dialogs.Message(overlay, "이미 설치된 버전입니다", new[] { "다른 버전을 고르세요." }); return; }
+                    if (have?.Version != null && v.Equals(have.Version)) { await Dialogs.Message(overlay, L.T("이미 설치된 버전입니다"), new[] { L.T("다른 버전을 고르세요.") }); return; }
                     var title = have != null ? PkgTitle(have) : info?.Title ?? name;
                     var notes = new List<string>();
                     if (have?.Version != null && v < have.Version)
-                        notes.Add("예전 버전으로 바꿉니다 (" + have.Version + " → " + v + "). 예전 버전에는 나중에 고쳐진 문제가 남아 있을 수 있습니다.");
+                        notes.Add(L.T("예전 버전으로 바꿉니다 (") + have.Version + " → " + v + L.T("). 예전 버전에는 나중에 고쳐진 문제가 남아 있을 수 있습니다."));
                     if (v.IsPrerelease)
-                        notes.Add("미리보기 버전입니다. 아직 시험 중인 버전이라 문제가 있을 수 있습니다.");
+                        notes.Add(L.T("미리보기 버전입니다. 아직 시험 중인 버전이라 문제가 있을 수 있습니다."));
                     if (notes.Count > 0)
                     {
-                        notes.Add("다른 패키지와 맞지 않으면 설치하기 전에 알립니다.");
-                        if (!await Dialogs.Confirm(overlay, title + " " + v + "(으)로 바꿀까요?", string.Join("\n", notes), "계속")) return;
+                        notes.Add(L.T("다른 패키지와 맞지 않으면 설치하기 전에 알립니다."));
+                        if (!await Dialogs.Confirm(overlay, title + " " + v + L.T("(으)로 바꿀까요?"), string.Join("\n", notes), L.T("계속"))) return;
                     }
                     await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
                 };
                 bar.Children.Add(go);
-                var look = Ui.Button("검사만 하기", "ghost small");
-                ToolTip.SetTip(look, "고른 버전을 받아서 메모리에서 검사만 합니다. 설치하지 않습니다.");
+                var look = Ui.Button(L.T("검사만 하기"), "ghost small");
+                ToolTip.SetTip(look, L.T("고른 버전을 받아서 메모리에서 검사만 합니다. 설치하지 않습니다."));
                 look.IsEnabled = !busy;
                 look.Click += async (_, _) => await CheckOnly(versions[Math.Max(0, pick.SelectedIndex)]);
                 bar.Children.Add(look);
             }
             if (have != null)
             {
-                var rm = Ui.Button("제거", "ghost small danger");
+                var rm = Ui.Button(L.T("제거"), "ghost small danger");
                 rm.IsEnabled = can;
                 rm.Click += async (_, _) => await Remove(name, PkgTitle(have));
                 bar.Children.Add(rm);
@@ -539,14 +544,14 @@ namespace HaetaePm.App
         {
             var head = new StackPanel { Spacing = 4, Margin = new Thickness(24, 20, 24, 0) };
             var tr = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            tr.Children.Add(Ui.Text("저장소", size: 20, bold: true));
-            var refresh = Ui.Button("목록 새로 고침", "ghost small");
+            tr.Children.Add(Ui.Text(L.T("저장소"), size: 20, bold: true));
+            var refresh = Ui.Button(L.T("목록 새로 고침"), "ghost small");
             refresh.IsEnabled = !busy;
             refresh.Click += async (_, _) => await RefreshListings();
             Grid.SetColumn(refresh, 1);
             tr.Children.Add(refresh);
             head.Children.Add(tr);
-            head.Children.Add(Ui.Text("VCC에 추가한 저장소를 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요.", "sub", wrap: true));
+            head.Children.Add(Ui.Text(L.T("VCC에 추가한 저장소를 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요."), "sub", wrap: true));
 
             // packages (not versions) each repository offers
             var perRepo = cat.Names.SelectMany(n => cat.Versions(n).Select(v => v.Repo).Distinct()).Where(r => r != null).GroupBy(r => r).ToDictionary(g => g.Key, g => g.Count());
@@ -559,15 +564,15 @@ namespace HaetaePm.App
                 var col = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
                 var t = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 t.Children.Add(Ui.Text(RepoName(r), bold: true));
-                if (r.VrchatOfficial) t.Children.Add(Ui.Text("VRChat 공식", fg: Ui.Good, size: 12));
-                else if (r.Official) t.Children.Add(Ui.Text("VRChat 큐레이션", "sub"));
+                if (r.VrchatOfficial) t.Children.Add(Ui.Text(L.T("VRChat 공식"), fg: Ui.Good, size: 12));
+                else if (r.Official) t.Children.Add(Ui.Text(L.T("VRChat 큐레이션"), "sub"));
                 col.Children.Add(t);
                 var host = Ui.Host(r.Url);
-                col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + "목록 받은 때: " + Ui.Ago(r.ListingTime), "faint"));
+                col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + L.T("목록 받은 때: ") + Ui.Ago(r.ListingTime), "faint"));
                 foreach (var pr in r.Problems.Take(3)) col.Children.Add(Ui.Text(pr, fg: Ui.Warn, size: 12, wrap: true));
                 Grid.SetColumn(col, 1);
                 g.Children.Add(col);
-                var n = Ui.Text("패키지 " + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub");
+                var n = Ui.Text(L.T("패키지 ") + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub");
                 Grid.SetColumn(n, 2);
                 g.Children.Add(n);
                 rows.Children.Add(g);
@@ -584,16 +589,41 @@ namespace HaetaePm.App
 
         // ---------------------------------------------------------------- actions
 
+        /// <summary>한국어 · 日本語 at the foot of the sidebar; each name is written in its own language.</summary>
+        Control LanguageRow()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(12, 0, 12, 8) };
+            foreach (var (lang, name) in new[] { (Lang.Korean, "한국어"), (Lang.Japanese, "日本語") })
+            {
+                if (lang == Loc.Current) { var t = Ui.Text(name, size: 12); t.Margin = new Thickness(4, 4); row.Children.Add(t); continue; }
+                var b = Ui.Button(name, "link small");
+                b.Click += (_, _) => Switch(lang);
+                row.Children.Add(b);
+            }
+            return row;
+        }
+
+        /// <summary>Saves the language and opens the window again in it (nothing is going on: no install, no dialog).</summary>
+        void Switch(Lang lang)
+        {
+            if (busy || overlay.Asking) return;
+            Language.Save(paths, lang);
+            var w = new MainWindow { Width = Width, Height = Height, Position = Position, WindowState = WindowState };
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = w;
+            w.Show();
+            Close();
+        }
+
         /// <summary>The right of the status line: repositories, packages, and the age of the oldest list.</summary>
         void Info()
         {
             int names = cat.Names.Count();
             var times = cat.Repos.Where(r => r.ListingTime != null).Select(r => r.ListingTime.Value).ToList();
-            var text = "저장소 " + cat.Repos.Count + "개   ·   패키지 " + names.ToString("N0") + "개";
+            var text = L.T("저장소 ") + cat.Repos.Count + L.T("개   ·   패키지 ") + names.ToString("N0") + L.T("개");
             if (times.Count == 0) { info.Text = text; info.Foreground = Ui.Faint; ToolTip.SetTip(info, null); return; }
             var oldest = times.Min();
             bool stale = DateTime.UtcNow - oldest > TimeSpan.FromDays(7);
-            info.Text = text + "   ·   목록 받은 때: " + Ui.Ago(oldest) + (stale ? "  (오래됨, 새로 고치면 새 버전이 보일 수 있습니다)" : "");
+            info.Text = text + L.T("   ·   목록 받은 때: ") + Ui.Ago(oldest) + (stale ? L.T("  (오래됨, 새로 고치면 새 버전이 보일 수 있습니다)") : "");
             info.Foreground = stale ? Ui.Warn : Ui.Faint;
             ToolTip.SetTip(info, string.Join("\n", cat.Repos.Select(r => RepoName(r) + ": " + Ui.Ago(r.ListingTime))));
         }
@@ -616,27 +646,27 @@ namespace HaetaePm.App
             var plan = Planner.ForInstall(cat, p, targets);
             if (!plan.Ok)
             {
-                await Dialogs.Message(overlay, "설치할 수 없습니다", plan.Errors.Count > 0 ? plan.Errors : new List<string> { "설치할 것이 없습니다." });
+                await Dialogs.Message(overlay, L.T("설치할 수 없습니다"), plan.Errors.Count > 0 ? plan.Errors : new List<string> { L.T("설치할 것이 없습니다.") });
                 return;
             }
             busy = true;
             try
             {
-                overlay.Progress("받아서 검사하는 중", "받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다.");
+                overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."));
                 var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
                 var files = await Task.Run(() => Installer.Prepare(plan, o));
                 var answer = await Dialogs.Review(overlay, plan, files);
                 if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
-                overlay.Progress("설치하는 중", "실패하면 프로젝트를 설치 전 상태로 되돌립니다.");
+                overlay.Progress(L.T("설치하는 중"), L.T("실패하면 프로젝트를 설치 전 상태로 되돌립니다."));
                 var fresh = ProjectState.Load(p.Path);
                 await Task.Run(() => Installer.Apply(fresh, plan, files, o));
                 overlay.Close(1);
-                Toast(plan.Steps.Count == 1 ? plan.Steps[0].Package.Title + " " + plan.Steps[0].Package.Version + "을(를) 설치했습니다." : "패키지 " + plan.Steps.Count + "개를 설치했습니다.");
+                Toast(plan.Steps.Count == 1 ? plan.Steps[0].Package.Title + " " + plan.Steps[0].Package.Version + L.T("을(를) 설치했습니다.") : L.T("패키지 ") + plan.Steps.Count + L.T("개를 설치했습니다."));
             }
             catch (Exception e)
             {
-                await Dialogs.Message(overlay, "설치하지 못했습니다", new[] { e.Message, "프로젝트는 설치 전 상태로 되돌렸습니다." });
+                await Dialogs.Message(overlay, L.T("설치하지 못했습니다"), new[] { e.Message, L.T("프로젝트는 설치 전 상태로 되돌렸습니다.") });
             }
             finally
             {
@@ -651,20 +681,20 @@ namespace HaetaePm.App
             var p = current;
             if (p == null || busy) return;
             var plan = Planner.ForRemove(p, name);
-            if (!plan.Ok) { await Dialogs.Message(overlay, "지울 수 없습니다", plan.Errors); return; }
-            if (!await Dialogs.Confirm(overlay, title + "을(를) 지울까요?", "지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다.", "지우기", danger: true)) return;
+            if (!plan.Ok) { await Dialogs.Message(overlay, L.T("지울 수 없습니다"), plan.Errors); return; }
+            if (!await Dialogs.Confirm(overlay, title + L.T("을(를) 지울까요?"), L.T("지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다."), L.T("지우기"), danger: true)) return;
             busy = true;
             try
             {
                 p.Installed.TryGetValue(name, out var gone);
-                var summary = "제거: " + title + (gone?.Version != null ? " " + gone.Version : "");
+                var summary = L.T("제거: ") + title + (gone?.Version != null ? " " + gone.Version : "");
                 await Task.Run(() => Installer.Remove(ProjectState.Load(p.Path), plan, new InstallOptions { Paths = paths, Summary = summary }));
                 expanded = null;
-                Toast(title + "을(를) 지웠습니다.");
+                Toast(title + L.T("을(를) 지웠습니다."));
             }
             catch (Exception e)
             {
-                await Dialogs.Message(overlay, "지우지 못했습니다", new[] { e.Message, "프로젝트는 원래 상태로 되돌렸습니다." });
+                await Dialogs.Message(overlay, L.T("지우지 못했습니다"), new[] { e.Message, L.T("프로젝트는 원래 상태로 되돌렸습니다.") });
             }
             finally
             {
@@ -680,7 +710,7 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                overlay.Progress("받아서 검사하는 중", "설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다.");
+                overlay.Progress(L.T("받아서 검사하는 중"), L.T("설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다."));
                 var plan = new Plan { Target = pv.Name };
                 plan.Steps.Add(new PlanStep { Package = pv, Direct = true, Why = "" });
                 var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
@@ -698,19 +728,19 @@ namespace HaetaePm.App
         {
             var p = current;
             if (p == null || busy) return;
-            var when = last.Time == default ? "" : (last.Time.Date == DateTime.Today ? last.Time.ToString("HH:mm") : last.Time.ToString("M월 d일 HH:mm")) + "   ";
-            if (!await Dialogs.Confirm(overlay, "마지막 작업을 되돌릴까요?",
-                when + last.Summary + "\n\n이 작업 전의 패키지와 vpm-manifest.json으로 돌아갑니다. 지금 상태도 백업에 남기므로, 되돌린 것을 다시 되돌릴 수 있습니다.", "되돌리기")) return;
+            var when = last.Time == default ? "" : (last.Time.Date == DateTime.Today ? last.Time.ToString("HH:mm") : last.Time.ToString(L.T("M월 d일 HH:mm"))) + "   ";
+            if (!await Dialogs.Confirm(overlay, L.T("마지막 작업을 되돌릴까요?"),
+                when + last.Summary + L.T("\n\n이 작업 전의 패키지와 vpm-manifest.json으로 돌아갑니다. 지금 상태도 백업에 남기므로, 되돌린 것을 다시 되돌릴 수 있습니다."), L.T("되돌리기"))) return;
             busy = true;
             try
             {
                 await Task.Run(() => Backups.Undo(ProjectState.Load(p.Path), last, new InstallOptions { Paths = paths }));
                 expanded = null;
-                Toast("되돌렸습니다: " + last.Summary);
+                Toast(L.T("되돌렸습니다: ") + last.Summary);
             }
             catch (Exception e)
             {
-                await Dialogs.Message(overlay, "되돌리지 못했습니다", new[] { e.Message, "프로젝트는 원래 상태로 두었습니다." });
+                await Dialogs.Message(overlay, L.T("되돌리지 못했습니다"), new[] { e.Message, L.T("프로젝트는 원래 상태로 두었습니다.") });
             }
             finally
             {
@@ -725,15 +755,15 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                overlay.Progress("저장소 목록 받는 중", "https로만 받고, 이 앱의 폴더에 저장합니다. VCC의 파일은 바꾸지 않습니다.");
+                overlay.Progress(L.T("저장소 목록 받는 중"), L.T("https로만 받고, 이 앱의 폴더에 저장합니다. VCC의 파일은 바꾸지 않습니다."));
                 var repos = cat.Repos.Where(r => !string.IsNullOrEmpty(r.Url)).ToList();
                 await Task.Run(() => Listings.Refresh(paths, repos, s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s))));
                 overlay.Close(1);
-                Toast("저장소 목록을 새로 받았습니다.");
+                Toast(L.T("저장소 목록을 새로 받았습니다."));
             }
             catch (Exception e)
             {
-                await Dialogs.Message(overlay, "목록을 받지 못했습니다", new[] { e.Message });
+                await Dialogs.Message(overlay, L.T("목록을 받지 못했습니다"), new[] { e.Message });
             }
             finally
             {
@@ -746,10 +776,10 @@ namespace HaetaePm.App
         async Task AddProject()
         {
             if (busy || overlay.Asking) return;
-            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Unity 프로젝트 폴더 고르기", AllowMultiple = false });
+            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = L.T("Unity 프로젝트 폴더 고르기"), AllowMultiple = false });
             var folder = picked.FirstOrDefault()?.TryGetLocalPath();
             if (string.IsNullOrEmpty(folder)) return;
-            if (!ProjectState.Load(folder).Exists) { await Dialogs.Message(overlay, "Unity 프로젝트가 아닙니다", new[] { "Assets와 Packages 폴더가 있는 Unity 프로젝트 폴더를 고르세요." }); return; }
+            if (!ProjectState.Load(folder).Exists) { await Dialogs.Message(overlay, L.T("Unity 프로젝트가 아닙니다"), new[] { L.T("Assets와 Packages 폴더가 있는 Unity 프로젝트 폴더를 고르세요.") }); return; }
             Projects.Add(paths, folder);
             page = Page.Installed;
             expanded = null;

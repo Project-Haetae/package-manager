@@ -98,7 +98,7 @@ namespace HaetaePm.App
             panel.Children.Add(Ui.Text(title, "head", wrap: true));
             foreach (var l in lines) panel.Children.Add(Ui.Text(l, fg: Ui.Sub, wrap: true));
             var row = Buttons();
-            var ok = Ui.Button("확인", "primary");
+            var ok = Ui.Button(L.T("확인"), "primary");
             row.Children.Add(ok);
             panel.Children.Add(row);
             ok.Click += (_, _) => ov.Close(1);
@@ -111,7 +111,7 @@ namespace HaetaePm.App
             panel.Children.Add(Ui.Text(title, "head", wrap: true));
             panel.Children.Add(Ui.Text(text, fg: Ui.Sub, wrap: true));
             var row = Buttons();
-            var cancel = Ui.Button("취소", "ghost");
+            var cancel = Ui.Button(L.T("취소"), "ghost");
             var ok = Ui.Button(okText, danger ? "ghost danger" : "primary");
             row.Children.Add(cancel);
             row.Children.Add(ok);
@@ -135,12 +135,12 @@ namespace HaetaePm.App
             // 위험 that is only VRChat's own SDK (listing hash checked): the chip keeps its grade, the rest of the card stays calm
             bool onlyOfficial = !anyError && !consent && worst >= Severity.High;
             var color = anyError ? Ui.SevBrush(Severity.High) : onlyOfficial ? Ui.Ink : worst >= Severity.Medium ? Ui.SevBrush(worst) : Ui.Good;
-            panel.Children.Add(Ui.Text(anyError ? "받거나 검사하지 못한 패키지가 있어 설치할 수 없습니다."
-                : consent ? "위험 표시가 있습니다. 확인한 뒤에만 설치할 수 있습니다."
-                : onlyOfficial ? "VRChat 공식 SDK입니다. 위험 등급 기능은 SDK가 원래 쓰는 것입니다."
-                : worst == Severity.Medium ? "확인이 필요한 패키지가 있습니다."
-                : "알려진 위험 신호를 찾지 못했습니다.", size: 15, bold: true, fg: color, wrap: true));
-            panel.Children.Add(Ui.Text("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다.", "sub", wrap: true));
+            panel.Children.Add(Ui.Text(anyError ? L.T("받거나 검사하지 못한 패키지가 있어 설치할 수 없습니다.")
+                : consent ? L.T("위험 표시가 있습니다. 확인한 뒤에만 설치할 수 있습니다.")
+                : onlyOfficial ? L.T("VRChat 공식 SDK입니다. 위험 등급 기능은 SDK가 원래 쓰는 것입니다.")
+                : worst == Severity.Medium ? L.T("확인이 필요한 패키지가 있습니다.")
+                : L.T("알려진 위험 신호를 찾지 못했습니다."), size: 15, bold: true, fg: color, wrap: true));
+            panel.Children.Add(Ui.Text(L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다."), "sub", wrap: true));
 
             var rows = new StackPanel { Spacing = 0 };
             var list = new Border { Margin = new Thickness(0, 10, 0, 6), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Child = rows };
@@ -157,14 +157,14 @@ namespace HaetaePm.App
             CheckBox accept = null;
             if (!anyError && consent)
             {
-                panel.Children.Add(Ui.Text("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요.", "sub", wrap: true));
-                accept = new CheckBox { Content = "위험 표시를 확인했고, 그래도 설치합니다", VerticalAlignment = VerticalAlignment.Center };
+                panel.Children.Add(Ui.Text(L.T("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요."), "sub", wrap: true));
+                accept = new CheckBox { Content = L.T("위험 표시를 확인했고, 그래도 설치합니다"), VerticalAlignment = VerticalAlignment.Center };
             }
 
             var row = Buttons();
             row.Margin = new Thickness(0);
-            var cancel = Ui.Button("취소", "ghost");
-            var install = Ui.Button(plan.Steps.Count > 1 ? "패키지 " + plan.Steps.Count + "개 설치" : "설치", "primary");
+            var cancel = Ui.Button(L.T("취소"), "ghost");
+            var install = Ui.Button(plan.Steps.Count > 1 ? L.T("패키지 ") + plan.Steps.Count + L.T("개 설치") : L.T("설치"), "primary");
             install.IsEnabled = !anyError && accept == null;
             if (accept != null) accept.IsCheckedChanged += (_, _) => install.IsEnabled = accept.IsChecked == true;
             row.Children.Add(cancel);
@@ -188,14 +188,14 @@ namespace HaetaePm.App
             var wrap = new StackPanel { Spacing = 4 };
             if (n == 0) return wrap;
             var holder = new Border { IsVisible = false, Margin = new Thickness(0, 6, 0, 4) };
-            string label = "자세히 보기: 위험·주의 " + n + "개" + (high > 0 ? " (위험 " + high + ")" : "");
+            string label = L.T("자세히 보기: 위험·주의 ") + n + L.T("개") + (high > 0 ? L.T(" (위험 ") + high + ")" : "");
             var toggle = Ui.Button(label, "link");
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             toggle.Click += (_, _) =>
             {
                 if (holder.Child == null) holder.Child = ReportView.Body(r, r.VpmName, official);
                 holder.IsVisible = !holder.IsVisible;
-                toggle.Content = holder.IsVisible ? "접기" : label;
+                toggle.Content = holder.IsVisible ? L.T("접기") : label;
             };
             wrap.Children.Add(toggle);
             wrap.Children.Add(holder);
@@ -209,9 +209,9 @@ namespace HaetaePm.App
             var body = new StackPanel { Spacing = 3 };
             var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             title.Children.Add(Ui.Text(pv.Title, bold: true));
-            title.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : "새로 설치  " + pv.Version, "sub"));
+            title.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : L.T("새로 설치  ") + pv.Version, "sub"));
             body.Children.Add(title);
-            if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != "선택한 패키지") body.Children.Add(Ui.Text(f.Step.Why, "faint"));
+            if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != L.T("선택한 패키지")) body.Children.Add(Ui.Text(f.Step.Why, "faint"));
             bool official = ReportView.Calm(f);
             if (official) body.Children.Add(ReportView.Source(f));
             body.Children.Add(f.Error != null
@@ -225,7 +225,7 @@ namespace HaetaePm.App
             g.Children.Add(body);
 
             // the chip first, as in Haetae's own lists
-            var chip = f.Error != null ? Ui.Chip("오류", Ui.SevBrush(Severity.High), Brushes.White) : Ui.Chip(f.Verdict);
+            var chip = f.Error != null ? Ui.Chip(L.T("오류"), Ui.SevBrush(Severity.High), Brushes.White) : Ui.Chip(f.Verdict);
             chip.VerticalAlignment = VerticalAlignment.Top;
             chip.Margin = new Thickness(0, 1, 10, 0);
             g.Children.Add(chip);

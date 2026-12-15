@@ -18,6 +18,8 @@ namespace HaetaePm
         public string PinsFile => Path.Combine(DataFolder, "pins.tsv");
         public string ProjectsFile => Path.Combine(DataFolder, "projects.txt");
         public string BackupsFolder => Path.Combine(DataFolder, "backups");
+        /// <summary>"ko" or "ja", chosen in the app; when missing, Haetae's own choice (HAETAE_LANG, else the Windows display language).</summary>
+        public string LanguageFile => Path.Combine(DataFolder, "language.txt");
     }
 
     public sealed class Repository
@@ -92,7 +94,7 @@ namespace HaetaePm
         {
             var repo = new Repository { Name = name, Url = url, Official = official, VrchatOfficial = vrchatOfficial && official, ListingPath = path };
             try { Parse(JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { MaxDepth = 64 }), repo); }
-            catch (Exception e) { repo.Problems.Add("목록을 읽지 못했습니다: " + e.Message); }
+            catch (Exception e) { repo.Problems.Add(L.T("목록을 읽지 못했습니다: ") + e.Message); }
             Repos.Add(repo);
         }
 
@@ -103,23 +105,23 @@ namespace HaetaePm
             if (ours != null && File.Exists(ours) && (path == null || !File.Exists(path) || File.GetLastWriteTimeUtc(ours) > File.GetLastWriteTimeUtc(path))) path = ours;
             var repo = new Repository { Name = name, Url = url, Official = official, VrchatOfficial = vrchatOfficial && official, ListingPath = path };
             Repos.Add(repo);
-            if (path == null || !File.Exists(path)) { repo.Problems.Add("받아 둔 목록이 없습니다. 목록을 새로 고쳐 보세요."); return; }
+            if (path == null || !File.Exists(path)) { repo.Problems.Add(L.T("받아 둔 목록이 없습니다. 목록을 새로 고쳐 보세요.")); return; }
             try
             {
                 var fi = new FileInfo(path);
-                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) { repo.Problems.Add("목록 파일이 링크여서 읽지 않았습니다."); return; }
-                if (fi.Length > MaxListing) { repo.Problems.Add("목록 파일이 너무 커서 읽지 않았습니다."); return; }
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) { repo.Problems.Add(L.T("목록 파일이 링크여서 읽지 않았습니다.")); return; }
+                if (fi.Length > MaxListing) { repo.Problems.Add(L.T("목록 파일이 너무 커서 읽지 않았습니다.")); return; }
                 repo.ListingTime = fi.LastWriteTimeUtc;
                 Parse(JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8), documentOptions: new JsonDocumentOptions { MaxDepth = 64 }), repo);
             }
-            catch (Exception e) { repo.Problems.Add("목록을 읽지 못했습니다: " + e.Message); }
+            catch (Exception e) { repo.Problems.Add(L.T("목록을 읽지 못했습니다: ") + e.Message); }
         }
 
         void Parse(JsonNode root, Repository repo)
         {
             // VCC keeps {"headers":..., "repo": {listing}}; a downloaded listing is the listing itself.
             var listing = (root?["repo"] as JsonObject) ?? root as JsonObject;
-            if (listing == null) { repo.Problems.Add("목록 형식이 예상과 다릅니다."); return; }
+            if (listing == null) { repo.Problems.Add(L.T("목록 형식이 예상과 다릅니다.")); return; }
             repo.Name ??= Str(listing, "name");
             repo.Url ??= Str(listing, "url");
             repo.Id = Str(listing, "id");
@@ -137,13 +139,13 @@ namespace HaetaePm
                     SemVer ver;
                     if (!Haetae.VpmManifest.NameRx.IsMatch(name) || name != kv.Key || !SemVer.TryParse(Str(o, "version") ?? vk.Key, out ver))
                     {
-                        Note(repo, "이름이나 버전이 올바르지 않은 항목을 건너뛰었습니다.");
+                        Note(repo, L.T("이름이나 버전이 올바르지 않은 항목을 건너뛰었습니다."));
                         continue;
                     }
                     // A package with VRChat's own name is taken only from VRChat's listings.
                     if (!repo.Official && Haetae.VpmManifest.IsOfficialName(name))
                     {
-                        Note(repo, "VRChat 공식 이름(" + name + ")을 쓰는 패키지를 건너뛰었습니다. 공식 패키지는 VRChat 저장소에서만 받습니다.");
+                        Note(repo, L.T("VRChat 공식 이름(") + name + L.T(")을 쓰는 패키지를 건너뛰었습니다. 공식 패키지는 VRChat 저장소에서만 받습니다."));
                         continue;
                     }
                     var pv = new PackageVersion
@@ -249,20 +251,20 @@ namespace HaetaePm
             foreach (var r in repos)
             {
                 if (string.IsNullOrEmpty(r.Url)) continue;
-                progress?.Invoke((r.Name ?? r.Url) + " 목록 받는 중…");
+                progress?.Invoke((r.Name ?? r.Url) + L.T(" 목록 받는 중…"));
                 try
                 {
                     var o = options ?? new Haetae.FetchOptions { MaxBytes = Catalog.MaxListing, TimeoutSeconds = 60 };
                     var bytes = Haetae.VpmFetch.Download(r.Url, o, null);
                     // must at least be a listing before it replaces anything
                     var node = JsonNode.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject;
-                    if (node == null || !(node["packages"] is JsonObject)) throw new InvalidDataException("저장소 목록 형식이 아닙니다.");
+                    if (node == null || !(node["packages"] is JsonObject)) throw new InvalidDataException(L.T("저장소 목록 형식이 아닙니다."));
                     var target = Path.Combine(paths.ListingsFolder, FileFor(r.Url));
                     var tmp = target + ".tmp";
                     File.WriteAllBytes(tmp, bytes);
                     File.Move(tmp, target, true);
                 }
-                catch (Exception e) { r.Problems.Add("목록을 새로 받지 못했습니다: " + e.Message); }
+                catch (Exception e) { r.Problems.Add(L.T("목록을 새로 받지 못했습니다: ") + e.Message); }
             }
         }
     }
