@@ -54,16 +54,15 @@ namespace HaetaePm.App
             {
                 panel.Children.Add(Ui.Text(Ui.Headline(c.Report), fg: c.Verdict >= Severity.Medium && !Calm(c) ? Ui.SevBrush(c.Verdict) : Ui.Sub, wrap: true));
                 panel.Children.Add(Source(c));
-                var body = Body(c.Report, pv.Name);
+                var body = Body(c.Report, pv.Name, Calm(c));
                 body.Margin = new Thickness(0, 8, 0, 0);
                 panel.Children.Add(body);
             }
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var close = Ui.Button("닫기", "primary");
             close.Click += (_, _) => ov.Close(0);
             row.Children.Add(close);
-            panel.Children.Add(row);
-            return ov.Show(panel, 860);
+            return ov.Show(panel, 860, row);
         }
 
         /// <summary>VRChat's own SDK whose file is the one its listing names: shown calmly, the grade unchanged.</summary>
@@ -81,9 +80,17 @@ namespace HaetaePm.App
         }
 
         /// <summary>The capabilities, then the files. Every file folds open to its reasons and code.</summary>
-        public static StackPanel Body(ScanReport r, string pkgName)
+        public static StackPanel Body(ScanReport r, string pkgName, bool official = false)
         {
             var root = new StackPanel { Spacing = 10 };
+
+            // VRChat's own SDK, the very file its listing names: the grades stay as they are, with why they are there
+            if (official)
+                root.Children.Add(new Border
+                {
+                    BorderBrush = Ui.Good, BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(10, 4),
+                    Child = Ui.Text("VRChat 공식 SDK입니다. 아래의 통신, 네이티브 코드, 로그인 정보 같은 기능은 SDK가 업로드와 로그인에 원래 쓰는 것입니다. 등급은 검사 결과 그대로입니다.", "sub", wrap: true),
+                });
 
             // capabilities: the worst grade of each, and how many files have it
             var caps = new Dictionary<Category, (Severity worst, int files)>();
@@ -222,22 +229,38 @@ namespace HaetaePm.App
             foreach (var f in findings) { if (f.Line > 0) flagged.Add(f.Line); foreach (var l in f.MoreLines) flagged.Add(l); }
             if (flagged.Count == 0) return null;
             var lines = ScriptAnalyzer.Decode(i.Content).Replace("\r\n", "\n").Split('\n');
-            var show = new SortedSet<int>();
-            foreach (var l in flagged.Take(8))
-                for (int k = Math.Max(1, l - 2); k <= Math.Min(lines.Length, l + 2); k++) show.Add(k);
-            var rows = new List<(int, string, bool)>();
-            int prev = 0;
-            foreach (var n in show.Take(60))
+            var holder = new StackPanel { Spacing = 4 };
+            void Render(bool all)
             {
-                if (prev != 0 && n != prev + 1) rows.Add((-1, "…", false));
-                var t = lines[n - 1].TrimEnd();
-                if (t.Length > 220) t = t.Substring(0, 220) + " …";
-                rows.Add((n, Visible(t), flagged.Contains(n)));
-                prev = n;
+                const int few = 8;
+                int cap = all ? 3000 : 60;   // rows of code; a huge file still can't freeze the window
+                var show = new SortedSet<int>();
+                foreach (var l in all ? flagged : flagged.Take(few))
+                    for (int k = Math.Max(1, l - 2); k <= Math.Min(lines.Length, l + 2); k++) show.Add(k);
+                var rows = new List<(int, string, bool)>();
+                int prev = 0;
+                foreach (var n in show.Take(cap))
+                {
+                    if (prev != 0 && n != prev + 1) rows.Add((-1, "…", false));
+                    var t = lines[n - 1].TrimEnd();
+                    if (t.Length > 220) t = t.Substring(0, 220) + " …";
+                    rows.Add((n, Visible(t), flagged.Contains(n)));
+                    prev = n;
+                }
+                if (show.Count > cap) rows.Add((-1, "… 너무 길어 " + cap + "줄까지만 표시합니다", false));
+                if (!i.ContentComplete) rows.Add((-1, "(파일이 커서 앞부분만 검사했습니다)", false));
+                holder.Children.Clear();
+                holder.Children.Add(CodeBlock(rows));
+                if (!all && flagged.Count > few)
+                {
+                    var more = Ui.Button("표시된 줄 모두 보기 (" + flagged.Count + "곳, 지금 " + few + "곳)", "link");
+                    more.HorizontalAlignment = HorizontalAlignment.Left;
+                    more.Click += (_, _) => Render(true);
+                    holder.Children.Add(more);
+                }
             }
-            if (flagged.Count > 8) rows.Add((-1, "… 표시된 줄 " + (flagged.Count - 8) + "곳 더", false));
-            if (!i.ContentComplete) rows.Add((-1, "(파일이 커서 앞부분만 검사했습니다)", false));
-            return CodeBlock(rows);
+            Render(false);
+            return holder;
         }
 
         static Control CodeBlock(IEnumerable<(int line, string text, bool flagged)> rows)

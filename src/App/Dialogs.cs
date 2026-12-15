@@ -32,11 +32,12 @@ namespace HaetaePm.App
         /// <summary>A dialog waits for an answer (Esc cancels it); a progress card does not.</summary>
         public bool Asking => layer.IsVisible && tcs != null;
 
-        public Task<int> Show(Control body, double width = 520)
+        /// <summary>footer: stays at the bottom of the card while the body scrolls, so the buttons are never out of sight.</summary>
+        public Task<int> Show(Control body, double width = 520, Control footer = null)
         {
             tcs?.TrySetResult(0);
             tcs = new TaskCompletionSource<int>();
-            Put(body, width);
+            Put(body, width, footer);
             return tcs.Task;
         }
 
@@ -58,11 +59,21 @@ namespace HaetaePm.App
 
         public void ProgressLine(string s) { if (progressLine != null) progressLine.Text = s; }
 
-        void Put(Control body, double width)
+        void Put(Control body, double width, Control footer = null)
         {
             card.Width = width;
             card.MaxHeight = Math.Max(240, height() - 80);
-            card.Child = new ScrollViewer { Content = body, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+            var scroll = new ScrollViewer { Content = body, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+            if (footer == null) card.Child = scroll;
+            else
+            {
+                var dock = new DockPanel();
+                var foot = new Border { Child = footer, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 12, 0, 0), Margin = new Thickness(0, 12, 0, 0) };
+                DockPanel.SetDock(foot, Dock.Bottom);
+                dock.Children.Add(foot);
+                dock.Children.Add(scroll);
+                card.Child = dock;
+            }
             layer.IsVisible = true;
         }
 
@@ -141,32 +152,36 @@ namespace HaetaePm.App
             panel.Children.Add(list);
             foreach (var n in plan.Notes) panel.Children.Add(Ui.Text("· " + n, "faint", wrap: true));
 
+            // the box and the buttons stay in sight however long the details get
+            var footer = new DockPanel();
             CheckBox accept = null;
             if (!anyError && consent)
             {
                 panel.Children.Add(Ui.Text("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요.", "sub", wrap: true));
-                accept = new CheckBox { Content = "위험 표시를 확인했고, 그래도 설치합니다", Margin = new Thickness(0, 6, 0, 0) };
-                panel.Children.Add(accept);
+                accept = new CheckBox { Content = "위험 표시를 확인했고, 그래도 설치합니다", VerticalAlignment = VerticalAlignment.Center };
             }
 
             var row = Buttons();
+            row.Margin = new Thickness(0);
             var cancel = Ui.Button("취소", "ghost");
             var install = Ui.Button(plan.Steps.Count > 1 ? "패키지 " + plan.Steps.Count + "개 설치" : "설치", "primary");
             install.IsEnabled = !anyError && accept == null;
             if (accept != null) accept.IsCheckedChanged += (_, _) => install.IsEnabled = accept.IsChecked == true;
             row.Children.Add(cancel);
             row.Children.Add(install);
-            panel.Children.Add(row);
+            DockPanel.SetDock(row, Dock.Right);
+            footer.Children.Add(row);
+            if (accept != null) footer.Children.Add(accept);
             cancel.Click += (_, _) => ov.Close(0);
             install.Click += (_, _) => ov.Close(accept?.IsChecked == true ? 2 : 1);
-            return ov.Show(panel, 860);
+            return ov.Show(panel, 860, footer);
         }
 
         /// <summary>
         /// Everything the static check found, folded away behind one link (built when first opened): capabilities with
         /// what is normal and suspicious, then each file with its reasons and code. Enough to decide without Unity.
         /// </summary>
-        static Control Flagged(ScanReport r)
+        static Control Flagged(ScanReport r, bool official)
         {
             int n = r.PackageFindings.Count(x => x.Severity >= Severity.Medium) + r.Items.Count(i => i.MaxSeverity >= Severity.Medium);
             int high = r.PackageFindings.Count(x => x.Severity >= Severity.High) + r.Items.Count(i => i.MaxSeverity >= Severity.High);
@@ -178,7 +193,7 @@ namespace HaetaePm.App
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             toggle.Click += (_, _) =>
             {
-                if (holder.Child == null) holder.Child = ReportView.Body(r, r.VpmName);
+                if (holder.Child == null) holder.Child = ReportView.Body(r, r.VpmName, official);
                 holder.IsVisible = !holder.IsVisible;
                 toggle.Content = holder.IsVisible ? "접기" : label;
             };
@@ -205,7 +220,7 @@ namespace HaetaePm.App
             // where the file came from: the cache, or the listing's host in ASCII so a look-alike name can't pass
             if (f.Report != null && !official) body.Children.Add(ReportView.Source(f));
 
-            if (f.Report != null) body.Children.Add(Flagged(f.Report));
+            if (f.Report != null) body.Children.Add(Flagged(f.Report, official));
             Grid.SetColumn(body, 1);
             g.Children.Add(body);
 

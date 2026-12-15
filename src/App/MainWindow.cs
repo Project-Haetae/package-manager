@@ -35,6 +35,7 @@ namespace HaetaePm.App
         readonly TextBlock resultCount = Ui.Text("", "faint");
         readonly TextBox search = new TextBox { Watermark = "패키지 이름이나 제작자로 찾기  (Ctrl+F)", Classes = { "search" } };
         readonly TextBlock status = Ui.Text("", "sub");
+        readonly TextBlock info = Ui.Text("", "faint");
 
         public MainWindow()
         {
@@ -77,7 +78,12 @@ namespace HaetaePm.App
             main.Child = EmptyPage();
 
             var dockAll = new DockPanel();
-            var bar = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 5), Background = Ui.Side, Child = status };
+            // left: what just happened; right: what the lists are, and how old (updates are only as new as the lists)
+            var barGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            barGrid.Children.Add(status);
+            Grid.SetColumn(info, 1);
+            barGrid.Children.Add(info);
+            var bar = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 5), Background = Ui.Side, Child = barGrid };
             DockPanel.SetDock(bar, Dock.Bottom);
             dockAll.Children.Add(bar);
             dockAll.Children.Add(body);
@@ -110,6 +116,7 @@ namespace HaetaePm.App
             cat = c;
             projects = ps;
             loaded = true;
+            Info();
             keep ??= current?.Path;
             current = projects.FirstOrDefault(x => string.Equals(x.Path, keep, StringComparison.OrdinalIgnoreCase)) ?? projects.FirstOrDefault();
             RenderAll();
@@ -505,7 +512,7 @@ namespace HaetaePm.App
                         notes.Add("미리보기 버전입니다. 아직 시험 중인 버전이라 문제가 있을 수 있습니다.");
                     if (notes.Count > 0)
                     {
-                        notes.Add("다른 패키지와 맞지 않으면 설치하기 전에 알려 드립니다.");
+                        notes.Add("다른 패키지와 맞지 않으면 설치하기 전에 알립니다.");
                         if (!await Dialogs.Confirm(overlay, title + " " + v + "(으)로 바꿀까요?", string.Join("\n", notes), "계속")) return;
                     }
                     await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = v });
@@ -576,6 +583,20 @@ namespace HaetaePm.App
         }
 
         // ---------------------------------------------------------------- actions
+
+        /// <summary>The right of the status line: repositories, packages, and the age of the oldest list.</summary>
+        void Info()
+        {
+            int names = cat.Names.Count();
+            var times = cat.Repos.Where(r => r.ListingTime != null).Select(r => r.ListingTime.Value).ToList();
+            var text = "저장소 " + cat.Repos.Count + "개   ·   패키지 " + names.ToString("N0") + "개";
+            if (times.Count == 0) { info.Text = text; info.Foreground = Ui.Faint; ToolTip.SetTip(info, null); return; }
+            var oldest = times.Min();
+            bool stale = DateTime.UtcNow - oldest > TimeSpan.FromDays(7);
+            info.Text = text + "   ·   목록 받은 때: " + Ui.Ago(oldest) + (stale ? "  (오래됨, 새로 고치면 새 버전이 보일 수 있습니다)" : "");
+            info.Foreground = stale ? Ui.Warn : Ui.Faint;
+            ToolTip.SetTip(info, string.Join("\n", cat.Repos.Select(r => RepoName(r) + ": " + Ui.Ago(r.ListingTime))));
+        }
 
         /// <summary>What just happened, in the status line at the bottom (stays until the next action).</summary>
         void Toast(string text) => status.Text = DateTime.Now.ToString("HH:mm") + "   " + text;
