@@ -121,10 +121,12 @@ namespace HaetaePm.App
             bool consent = files.Any(f => f.NeedsConsent);
             var panel = new StackPanel { Spacing = 6 };
 
-            var color = anyError ? Ui.SevBrush(Severity.High) : worst >= Severity.Medium ? Ui.SevBrush(worst) : Ui.Good;
+            // 위험 that is only VRChat's own SDK (listing hash checked): the chip keeps its grade, the rest of the card stays calm
+            bool onlyOfficial = !anyError && !consent && worst >= Severity.High;
+            var color = anyError ? Ui.SevBrush(Severity.High) : onlyOfficial ? Ui.Ink : worst >= Severity.Medium ? Ui.SevBrush(worst) : Ui.Good;
             panel.Children.Add(Ui.Text(anyError ? "받거나 검사하지 못한 패키지가 있어 설치할 수 없습니다."
                 : consent ? "위험 표시가 있습니다. 확인한 뒤에만 설치할 수 있습니다."
-                : worst >= Severity.High ? "위험 표시가 있습니다. VRChat 공식 SDK가 원래 쓰는 기능입니다."
+                : onlyOfficial ? "VRChat 공식 SDK입니다. 위험 등급 기능은 SDK가 원래 쓰는 것입니다."
                 : worst == Severity.Medium ? "확인이 필요한 패키지가 있습니다."
                 : "알려진 위험 신호를 찾지 못했습니다.", size: 15, bold: true, fg: color, wrap: true));
             panel.Children.Add(Ui.Text("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다.", "sub", wrap: true));
@@ -171,10 +173,13 @@ namespace HaetaePm.App
             title.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : "새로 설치  " + pv.Version, "sub"));
             body.Children.Add(title);
             if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != "선택한 패키지") body.Children.Add(Ui.Text(f.Step.Why, "faint"));
+            bool official = f.TrustedOfficial && f.Verdict >= Severity.High;
+            if (official)
+                body.Children.Add(Ui.Text("✓ VRChat 공식 저장소   ·   목록의 해시와 같은 파일   ·   " + Ui.Host(pv.Zip), "sub", Ui.Good));
             body.Children.Add(f.Error != null
                 ? Ui.Text(f.Error, fg: Ui.SevBrush(Severity.High), wrap: true)
-                : Ui.Text(Ui.Headline(f.Report), fg: f.Verdict >= Severity.Medium ? Ui.SevBrush(f.Verdict) : Ui.Sub, wrap: true));
-            if (f.Report != null)
+                : Ui.Text(Ui.Headline(f.Report), fg: official ? Ui.Sub : f.Verdict >= Severity.Medium ? Ui.SevBrush(f.Verdict) : Ui.Sub, wrap: true));
+            if (f.Report != null && !official)
             {
                 // where the file came from: the cache, or the listing's host in ASCII so a look-alike name can't pass
                 var from = f.Report.PackageFindings.FirstOrDefault(x => x.RuleId == "vcc.fetch.from");
@@ -182,8 +187,7 @@ namespace HaetaePm.App
                 bool same = from != null && from.Title == "목록의 해시와 같은 파일" && !f.Report.PackageFindings.Any(x => x.RuleId == "vcc.fetch.sha" || x.RuleId == "pm.pin");
                 body.Children.Add(Ui.Text((same ? "✓ " : "") + (from?.Title ?? "") + (host.Length > 0 ? "   ·   " + host : ""), "sub", same ? Ui.Good : null));
             }
-            if (f.TrustedOfficial && f.Verdict >= Severity.High)
-                body.Children.Add(Ui.Text("VRChat 공식 저장소의 파일입니다(목록의 해시와 같음). 위 기능은 SDK가 원래 쓰는 것이라 확인 체크는 받지 않습니다.", "faint", wrap: true));
+
             Grid.SetColumn(body, 1);
             g.Children.Add(body);
 
