@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace HaetaePm
+{
+    public sealed class PlanStep
+    {
+        public PackageVersion Package;
+        /// <summary>The installed version this replaces, or null for a new package.</summary>
+        public InstalledPackage Replaces;
+        public bool Direct;
+        public string Why;
+    }
+
+    public sealed class Plan
+    {
+        public string Target;
+        public bool Remove;
+        /// <summary>Dependencies first, the asked-for package last.</summary>
+        public readonly List<PlanStep> Steps = new List<PlanStep>();
+        public readonly List<string> Errors = new List<string>();
+        public readonly List<string> Notes = new List<string>();
+        public bool Ok => Errors.Count == 0 && (Remove || Steps.Count > 0);
+    }
+
+    /// <summary>Works out which versions to install so that every installed package's vpmDependencies hold.</summary>
+    public static class Planner
+    {
+        public static Plan ForInstall(Catalog cat, ProjectState proj, string name, SemVer exact = null, bool prerelease = false)
+        {
+            var plan = new Plan { Target = name };
+            var chosen = new Dictionary<string, PackageVersion>(StringComparer.Ordinal);
+            var why = new Dictionary<string, string>(StringComparer.Ordinal);
+            var queue = new Queue<string>();
+            queue.Enqueue(name);
+            why[name] = "선택한 패키지";
+            var failed = new HashSet<string>(StringComparer.Ordinal);
+
+            for (int guard = 0; queue.Count > 0 && guard < 500; guard++)
+            {
+                var n = queue.Dequeue();
+                var ranges = Constraints(proj, chosen, n, plan);
+                PackageVersion pick;
+                if (n == name && exact != null)
+                {
+                    pick = cat.Find(n, exact);
+                    if (pick == null) { plan.Errors.Add(n + " " + exact + " 버전을 저장소에서 찾지 못했습니다."); continue; }
+                    var broken = ranges.Where(r => !r.Range.Satisfies(exact)).ToList();
+                    if (broken.Count > 0) { plan.Errors.Add(n + " " + exact + "은(는) " + string.Join(", ", broken.Select(b => b.From + "의 요구(" + b.Range + ")")) + "와 맞지 않습니다."); continue; }
+                }
+                else
+                {
+                    InstalledPackage have;
+                    if (n != name && !chosen.ContainsKey(n) && proj.Installed.TryGetValue(n, out have) && have.Version != null && !have.MissingFolder
+                        && ranges.All(r => r.Range.Satisfies(have.Version)))
+                        continue;   // what is installed already fits
+                    var versions = cat.Versions(n);
+                    if (versions.Count == 0)
+                    {
+                        if (failed.Add(n)) plan.Errors.Add(n + "을(를) 제공하는 저장소가 없습니다" + (why.ContainsKey(n) ? " (" + why[n] + ")" : "") + ".");
+                        continue;
+                    }
+                    bool pre = prerelease || ranges.Any(r => r.Range.MentionsPrerelease);
+                    var fitting = versions.Where(v => pre || !v.Version.IsPrerelease).Where(v => ranges.All(r => r.Range.Satisfies(v.Version))).ToList();
+                    pick = fitting.FirstOrDefault(v => proj.UnityAllows(v.Unity));
+                    if (pick == null)
+                    {
+                        if (failed.Add(n))
+                            plan.Errors.Add(fitting.Count > 0
+                                ? n + "의 맞는 버전은 이 프로젝트의 Unity(" + proj.UnityVersion + ")보다 새 Unity가 필요합니다."
+                                : n + ": " + string.Join(", ", ranges.Select(r => r.From + "의 요구(" + r.Range + ")")) + "를 모두 만족하는 버전이 없습니다.");
+                        continue;
+                    }
+                }
+                PackageVersion before;
+                if (chosen.TryGetValue(n, out before) && before == pick) continue;
+                chosen[n] = pick;
+                foreach (var d in pick.Deps)
+                {
+                    VersionRange r;
+                    if (!VersionRange.TryParse(d.Value, out r)) { plan.Errors.Add(pick + "의 의존성 " + d.Key + " 범위(" + d.Value + ")를 읽을 수 없습니다."); continue; }
+                    if (!why.ContainsKey(d.Key)) why[d.Key] = pick.Title + "에 필요";
+                    PackageVersion c;
+                    InstalledPackage have;
+                    if (chosen.TryGetValue(d.Key, out c)) { if (!r.Satisfies(c.Version)) queue.Enqueue(d.Key); }
+                    else if (!(proj.Installed.TryGetValue(d.Key, out have) && have.Version != null && !have.MissingFolder && r.Satisfies(have.Version))) queue.Enqueue(d.Key);
+                }
+                // installed packages that pin this one differently are already in "ranges"
+            }
+            if (queue.Count > 0) plan.Errors.Add("의존성을 정리하지 못했습니다 (서로 맞지 않는 요구가 반복됩니다).");
+
+            // order: dependencies before what needs them
+            var done = new HashSet<string>(StringComparer.Ordinal);
+            void Visit(string n, int depth)
+            {
+                if (depth > 64 || done.Contains(n) || !chosen.ContainsKey(n)) return;
+                done.Add(n);
+                foreach (var d in chosen[n].Deps.Keys) Visit(d, depth + 1);
+                InstalledPackage have;
+                proj.Installed.TryGetValue(n, out have);
+                plan.Steps.Add(new PlanStep { Package = chosen[n], Replaces = have, Direct = n == name || (have?.Direct ?? false), Why = why.TryGetValue(n, out var w) ? w : "" });
+            }
+            foreach (var n in chosen.Keys.ToList()) Visit(n, 0);
+            // the asked-for package last
+            var t = plan.Steps.FirstOrDefault(s => s.Package.Name == name);
+            if (t != null) { plan.Steps.Remove(t); plan.Steps.Add(t); }
+            plan.Steps.RemoveAll(s => s.Replaces != null && s.Replaces.Version != null && !s.Replaces.MissingFolder && s.Replaces.Version.Equals(s.Package.Version) && s.Package.Name != name);
+
+            foreach (var s in plan.Steps)
+            {
+                List<Repository> shared;
+                if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
+                    plan.Notes.Add(s.Package.Name + "은(는) 여러 저장소(" + string.Join(", ", shared) + ")가 제공합니다. " + s.Package.Repo + "의 것을 설치합니다.");
+                if (s.Package.LegacyFolders.Count + s.Package.LegacyFiles.Count > 0)
+                    plan.Notes.Add(s.Package.Title + "은(는) 예전 파일을 지우라고 적어 두었지만, 여기서는 지우지 않습니다: " + string.Join(", ", s.Package.LegacyFolders.Concat(s.Package.LegacyFiles).Take(5)));
+            }
+            return plan;
+        }
+
+        public static Plan ForRemove(ProjectState proj, string name)
+        {
+            var plan = new Plan { Target = name, Remove = true };
+            if (!proj.Installed.ContainsKey(name)) { plan.Errors.Add(name + "은(는) 이 프로젝트에 설치되어 있지 않습니다."); return plan; }
+            var users = proj.Installed.Values.Where(p => p.Name != name && p.Deps.ContainsKey(name)).Select(p => p.Title).ToList();
+            if (users.Count > 0) plan.Errors.Add(string.Join(", ", users) + "이(가) 이 패키지를 쓰고 있어서 지울 수 없습니다. 그 패키지를 먼저 지우세요.");
+            return plan;
+        }
+
+        sealed class Need { public VersionRange Range; public string From; }
+
+        /// <summary>
+        /// Every range on this name, from what stays installed and from what will be installed.
+        /// A need the project already breaks today (VCC lets that happen) is not this action's doing: it is noted, not enforced.
+        /// </summary>
+        static List<Need> Constraints(ProjectState proj, Dictionary<string, PackageVersion> chosen, string name, Plan plan = null)
+        {
+            var l = new List<Need>();
+            InstalledPackage now;
+            proj.Installed.TryGetValue(name, out now);
+            foreach (var p in proj.Installed.Values)
+            {
+                if (chosen.ContainsKey(p.Name)) continue;   // being replaced: its new version speaks instead
+                string r; VersionRange vr;
+                if (!p.Deps.TryGetValue(name, out r) || !VersionRange.TryParse(r, out vr)) continue;
+                if (now?.Version != null && !now.MissingFolder && !vr.Satisfies(now.Version))
+                {
+                    var note = p.Title + "은(는) " + name + " " + vr + "을(를) 요구하지만, 이미 " + now.Version + "이(가) 설치되어 있어 지금도 맞지 않는 상태입니다.";
+                    if (plan != null && !plan.Notes.Contains(note)) plan.Notes.Add(note);
+                    continue;
+                }
+                l.Add(new Need { Range = vr, From = p.Title });
+            }
+            foreach (var c in chosen.Values)
+            {
+                string r; VersionRange vr;
+                if (c.Deps.TryGetValue(name, out r) && VersionRange.TryParse(r, out vr)) l.Add(new Need { Range = vr, From = c.Title });
+            }
+            return l;
+        }
+    }
+}

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Package manager engine. Haetae's checker (pkgcheck Core) is compiled in from its sources, not copied,
+       so a rule fixed there is fixed here too. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>HaetaePm.Engine</AssemblyName>
+    <RootNamespace>HaetaePm</RootNamespace>
+    <NoWarn>$(NoWarn);CS0162;CS0168;CS0219;CS0414;CS0649;CS8632</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\pkgcheck\Packages\com.haetae.editor\Editor\Core\*.cs" LinkBase="HaetaeCore" />
+  </ItemGroup>
+</Project>

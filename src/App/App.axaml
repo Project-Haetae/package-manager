@@ -1,0 +1,32 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="HaetaePm.App.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Malgun Gothic, Yu Gothic UI, Segoe UI" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Background" Value="#1E2125" />
+    </Style>
+    <Style Selector="TextBlock.sub">
+      <Setter Property="Foreground" Value="#8D949C" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.head">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#3B6FD4" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.row">
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Border.row:pointerover">
+      <Setter Property="Background" Value="#272B30" />
+    </Style>
+  </Application.Styles>
+</Application>
