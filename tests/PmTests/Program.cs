@@ -29,6 +29,8 @@ static class Program
             Run("plan: conflicting needs", PlanConflict);
             Run("plan: Unity too old", PlanUnity);
             Run("plan: remove blocked by a user", RemoveBlocked);
+            Run("remove several in one undoable step", RemoveSeveral);
+            Run("legacy files: only safe ones, only ticked, undoable", LegacyCleanup);
             Run("safe zip refuses tricks", ZipTricks);
             Run("safe zip unpacks a normal package", ZipNormal);
             Run("install writes folders, manifest and pins", Install);
@@ -652,11 +654,11 @@ static class Program
         public readonly List<string> Versions = new List<string>();   // listing JSON pieces per package
         public readonly Dictionary<string, List<string>> ByName = new Dictionary<string, List<string>>();
 
-        public void Add(string name, string version, byte[] zip, string deps = "{}", string unity = null, string shaOverride = null)
+        public void Add(string name, string version, byte[] zip, string deps = "{}", string unity = null, string shaOverride = null, string extra = null)
         {
             Zips[name + "@" + version] = zip;
             var sha = shaOverride ?? VpmFetch.Sha256Hex(zip);
-            var v = "\"" + version + "\":{\"name\":\"" + name + "\",\"version\":\"" + version + "\",\"displayName\":\"" + name + "\",\"url\":\"https://example.invalid/" + name + "-" + version + ".zip\",\"zipSHA256\":\"" + sha + "\",\"vpmDependencies\":" + deps + (unity != null ? ",\"unity\":\"" + unity + "\"" : "") + "}";
+            var v = "\"" + version + "\":{\"name\":\"" + name + "\",\"version\":\"" + version + "\",\"displayName\":\"" + name + "\",\"url\":\"https://example.invalid/" + name + "-" + version + ".zip\",\"zipSHA256\":\"" + sha + "\",\"vpmDependencies\":" + deps + (unity != null ? ",\"unity\":\"" + unity + "\"" : "") + (extra != null ? "," + extra : "") + "}";
             if (!ByName.ContainsKey(name)) ByName[name] = new List<string>();
             ByName[name].Add(v);
         }
@@ -779,6 +781,89 @@ static class Program
         var proj = ProjectState.Load(NewProject(installed: new[] { ("com.test.b", "1.0.0", (string)null), ("com.test.a", "1.0.0", "{\"com.test.b\":\"1.0.0\"}") }));
         Ok(!Planner.ForRemove(proj, "com.test.b").Ok, "b is used by a");
         Ok(Planner.ForRemove(proj, "com.test.a").Ok, "a can go");
+        Ok(Planner.ForRemove(proj, new[] { "com.test.b", "com.test.a" }).Ok, "b can go with a");
+        Ok(!Planner.ForRemove(proj, new string[0]).Ok, "nothing picked");
+    }
+
+    static void LegacyCleanup()
+    {
+        var f = Standard();
+        var asks = "\"legacyFolders\":{\"Assets\\\\OldSdk\":\"\",\"Assets/Gone\":\"\",\"../outside\":\"\",\"Assets\":\"\",\"C:/Windows\":\"\",\"Packages/com.test.b\":\"\",\"Assets/Linked/x\":\"\"},\"legacyFiles\":{\"Assets/old.cs\":\"\",\"Assets/keep.cs\":\"\"}";
+        f.Add("com.test.legacy", "1.0.0", Pkg("com.test.legacy", "1.0.0"), extra: asks);
+        var path = NewProject(installed: new[] { ("com.test.b", "1.0.0", (string)null) });
+        Directory.CreateDirectory(Path.Combine(path, "Assets", "OldSdk", "Sub"));
+        File.WriteAllText(Path.Combine(path, "Assets", "OldSdk", "Sub", "a.cs"), "old sdk");
+        File.WriteAllText(Path.Combine(path, "Assets", "OldSdk.meta"), "meta");
+        File.WriteAllText(Path.Combine(path, "Assets", "old.cs"), "old file");
+        File.WriteAllText(Path.Combine(path, "Assets", "keep.cs"), "not ticked");
+        var outside = Path.Combine(root, "legacy-outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "precious.txt"), "never touched");
+        var linked = Path.Combine(path, "Assets", "Linked");
+        bool haveLink = false;
+        try { Directory.CreateSymbolicLink(linked, outside); haveLink = true; } catch (Exception) { }
+        if (!haveLink)
+        {
+            // a junction needs no rights
+            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + linked + "\" \"" + outside + "\"") { CreateNoWindow = true, UseShellExecute = false });
+            p.WaitForExit();
+            haveLink = Directory.Exists(linked);
+        }
+        Directory.CreateDirectory(Path.Combine(outside, "x"));
+
+        var proj = ProjectState.Load(path);
+        var plan = Planner.ForInstall(f.Catalog(), proj, "com.test.legacy");
+        var offered = plan.Legacy.Select(x => x.Path).ToList();
+        Ok(offered.SequenceEqual(new[] { "Assets/keep.cs", "Assets/old.cs", "Assets/OldSdk" }), "offers only safe existing paths: " + string.Join(", ", offered));
+        Ok(plan.Legacy.First(x => x.Path == "Assets/OldSdk").Folder, "folder known as folder");
+        Ok(plan.Notes.Count(n => n.Contains("../outside") || n.Contains("C:/Windows") || n.Contains("Packages/com.test.b") || n.EndsWith(": Assets")) == 4, "unsafe ones noted: " + string.Join(" | ", plan.Notes));
+        Ok(!haveLink || plan.Notes.Any(n => n.Contains("Assets/Linked/x")), "path through a link refused");
+
+        var o = Opts(f);
+        var files = Installer.Prepare(plan, o);
+        // a path the plan did not offer is refused even if asked for
+        var sneaky = Opts(f); sneaky.Legacy.Add("../outside");
+        try { Installer.Apply(ProjectState.Load(path), plan, files, sneaky); Ok(false, "unoffered path refused"); }
+        catch (InvalidOperationException) { Ok(Directory.Exists(Path.Combine(path, "Assets", "OldSdk")) && !ProjectState.Load(path).Installed.ContainsKey("com.test.legacy"), "unoffered path refused, nothing changed"); }
+
+        o.Legacy.AddRange(new[] { "Assets/OldSdk", "Assets/old.cs" });
+        Installer.Apply(ProjectState.Load(path), plan, files, o);
+        Ok(!Directory.Exists(Path.Combine(path, "Assets", "OldSdk")) && !File.Exists(Path.Combine(path, "Assets", "OldSdk.meta")) && !File.Exists(Path.Combine(path, "Assets", "old.cs")), "ticked ones gone with their meta");
+        Ok(File.Exists(Path.Combine(path, "Assets", "keep.cs")), "unticked one kept");
+        Ok(File.Exists(Path.Combine(outside, "precious.txt")) && Directory.Exists(Path.Combine(outside, "x")), "outside untouched");
+        Ok(!Directory.GetDirectories(Path.Combine(path, "Packages"), ".haetaepm-*").Any(), "no hidden folders left");
+
+        var last = Backups.Undoable(o.Paths, ProjectState.Load(path), out var why);
+        Ok(last != null && last.Legacy.Count == 2, "backup records both: " + why);
+        Backups.Undo(ProjectState.Load(path), last, o);
+        Ok(File.ReadAllText(Path.Combine(path, "Assets", "OldSdk", "Sub", "a.cs")) == "old sdk" && File.Exists(Path.Combine(path, "Assets", "OldSdk.meta")) && File.ReadAllText(Path.Combine(path, "Assets", "old.cs")) == "old file", "undo brings them back");
+        Ok(!ProjectState.Load(path).Installed.ContainsKey("com.test.legacy"), "and takes the package out");
+        // undoing the undo takes them out again
+        var again = Backups.Undoable(o.Paths, ProjectState.Load(path), out why);
+        Backups.Undo(ProjectState.Load(path), again, o);
+        Ok(!Directory.Exists(Path.Combine(path, "Assets", "OldSdk")) && ProjectState.Load(path).Installed.ContainsKey("com.test.legacy"), "redo removes them again");
+
+        // a tampered backup can't be made to write outside
+        var bad = Backups.Undoable(o.Paths, ProjectState.Load(path), out why);
+        var rec = Path.Combine(bad.Dir, "change.json");
+        File.WriteAllText(rec, File.ReadAllText(rec).Replace("\"legacyPlaced\":[", "\"legacyPlaced\":[\"../../evil\","));
+        Ok(Backups.Undoable(o.Paths, ProjectState.Load(path), out why) == null, "tampered backup refused: " + why);
+        if (haveLink) Directory.Delete(linked);
+    }
+
+    static void RemoveSeveral()
+    {
+        var path = NewProject(installed: new[] { ("com.test.b", "1.0.0", (string)null), ("com.test.a", "1.0.0", "{\"com.test.b\":\"1.0.0\"}"), ("com.test.c", "1.0.0", (string)null) });
+        var o = Opts(new Fake());
+        Installer.Remove(ProjectState.Load(path), Planner.ForRemove(ProjectState.Load(path), new[] { "com.test.a", "com.test.b" }), o);
+        var after = ProjectState.Load(path);
+        Ok(!after.Installed.ContainsKey("com.test.a") && !after.Installed.ContainsKey("com.test.b") && after.Installed.ContainsKey("com.test.c"), "a and b gone, c kept");
+        Ok(!Directory.Exists(Path.Combine(path, "Packages", "com.test.a")) && !Directory.Exists(Path.Combine(path, "Packages", "com.test.b")), "both folders gone");
+        var last = Backups.Undoable(o.Paths, after, out var why);
+        Ok(last != null, "one undo for both: " + why);
+        Backups.Undo(ProjectState.Load(path), last, o);
+        var back = ProjectState.Load(path);
+        Ok(back.Installed.ContainsKey("com.test.a") && back.Installed.ContainsKey("com.test.b") && Directory.Exists(Path.Combine(path, "Packages", "com.test.b")), "both back after one undo");
     }
 
     // ---- zip

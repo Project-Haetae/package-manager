@@ -17,6 +17,10 @@ namespace HaetaePm
     {
         public string Target;
         public bool Remove;
+        /// <summary>For a removal: every package that goes, in one step.</summary>
+        public readonly List<string> Gone = new List<string>();
+        /// <summary>Old folders and files the packages ask to remove; nothing goes unless the user ticks it.</summary>
+        public readonly List<LegacyItem> Legacy = new List<LegacyItem>();
         /// <summary>Dependencies first, the asked-for package last.</summary>
         public readonly List<PlanStep> Steps = new List<PlanStep>();
         public readonly List<string> Errors = new List<string>();
@@ -122,9 +126,8 @@ namespace HaetaePm
                 List<Repository> shared;
                 if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
                     plan.Notes.Add(s.Package.Name + L.T("은(는) 여러 저장소(") + string.Join(", ", shared) + L.T(")가 제공합니다. ") + s.Package.Repo + L.T("의 것을 설치합니다."));
-                if (s.Package.LegacyFolders.Count + s.Package.LegacyFiles.Count > 0)
-                    plan.Notes.Add(s.Package.Title + L.T("은(는) 예전 파일을 지우라고 적어 두었지만, 여기서는 지우지 않습니다: ") + string.Join(", ", s.Package.LegacyFolders.Concat(s.Package.LegacyFiles).Take(5)));
             }
+            plan.Legacy.AddRange(Legacy.Find(proj, plan.Steps, plan.Notes));
             return plan;
         }
 
@@ -146,12 +149,23 @@ namespace HaetaePm
             return t;
         }
 
-        public static Plan ForRemove(ProjectState proj, string name)
+        public static Plan ForRemove(ProjectState proj, string name) => ForRemove(proj, new[] { name });
+
+        /// <summary>Several packages at once: one that another stays to use blocks the lot, unless that other goes too.</summary>
+        public static Plan ForRemove(ProjectState proj, IEnumerable<string> names)
         {
-            var plan = new Plan { Target = name, Remove = true };
-            if (!proj.Installed.ContainsKey(name)) { plan.Errors.Add(name + L.T("은(는) 이 프로젝트에 설치되어 있지 않습니다.")); return plan; }
-            var users = proj.Installed.Values.Where(p => p.Name != name && p.Deps.ContainsKey(name)).Select(p => p.Title).ToList();
-            if (users.Count > 0) plan.Errors.Add(string.Join(", ", users) + L.T("이(가) 이 패키지를 쓰고 있어서 지울 수 없습니다. 그 패키지를 먼저 지우세요."));
+            var gone = names.Distinct(StringComparer.Ordinal).ToList();
+            var plan = new Plan { Target = gone.FirstOrDefault(), Remove = true };
+            plan.Gone.AddRange(gone);
+            if (gone.Count == 0) { plan.Errors.Add(L.T("지울 패키지를 고르세요.")); return plan; }
+            var set = new HashSet<string>(gone, StringComparer.Ordinal);
+            foreach (var name in gone)
+            {
+                if (!proj.Installed.TryGetValue(name, out var ip)) { plan.Errors.Add(name + L.T("은(는) 이 프로젝트에 설치되어 있지 않습니다.")); continue; }
+                var users = proj.Installed.Values.Where(p => !set.Contains(p.Name) && p.Deps.ContainsKey(name)).Select(p => p.Title).ToList();
+                if (users.Count == 0) continue;
+                plan.Errors.Add((gone.Count == 1 ? "" : ip.Title + ": ") + string.Join(", ", users) + L.T("이(가) 쓰고 있어서 지울 수 없습니다. 함께 고르면 같이 지울 수 있습니다."));
+            }
             return plan;
         }
 

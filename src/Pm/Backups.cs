@@ -20,6 +20,10 @@ namespace HaetaePm
         /// <summary>Packages the change replaced or removed (put back on undo).</summary>
         public readonly List<string> Kept = new List<string>();
         public string After;
+        /// <summary>Old folders and files the change moved out of the project (put back on undo), by their place in the backup.</summary>
+        public readonly List<(string Path, bool Dir)> Legacy = new List<(string, bool)>();
+        /// <summary>Legacy items an undo put back (taken out again if that undo is undone).</summary>
+        public readonly List<string> LegacyPlaced = new List<string>();
         public bool HadManifest;
         public string ManifestPath => Path.Combine(Dir, "vpm-manifest.json");
     }
@@ -52,6 +56,11 @@ namespace HaetaePm
                     var b = new Backup { Dir = d, Summary = Catalog.Str(o, "summary") ?? "", After = Catalog.Str(o, "after") ?? "" };
                     b.HadManifest = o["hadManifest"] is JsonValue hv && hv.TryGetValue(out bool had) && had;
                     if (o["placed"] is JsonArray pa) foreach (var n in pa) if (n is JsonValue v && v.TryGetValue(out string s)) b.Placed.Add(s);
+                    if (o["legacy"] is JsonArray la)
+                        foreach (var n in la)
+                            if (n is JsonObject lo && Catalog.Str(lo, "path") is string lp)
+                                b.Legacy.Add((lp, lo["dir"] is JsonValue dv && dv.TryGetValue(out bool isDir) && isDir));
+                    if (o["legacyPlaced"] is JsonArray lpa) foreach (var n in lpa) if (n is JsonValue v2 && v2.TryGetValue(out string s2)) b.LegacyPlaced.Add(s2);
                     var pk = Path.Combine(d, "packages");
                     if (Directory.Exists(pk)) b.Kept.AddRange(Directory.GetDirectories(pk).Select(Path.GetFileName));
                     var name = Path.GetFileName(d);
@@ -78,6 +87,14 @@ namespace HaetaePm
             if (last.HadManifest && !File.Exists(last.ManifestPath)) { why = L.T("백업의 vpm-manifest.json이 없습니다."); return null; }
             foreach (var k in last.Kept)
                 if (!VpmManifest.NameRx.IsMatch(k) || k.Contains("..")) { why = L.T("백업에 올바르지 않은 폴더가 있습니다: ") + k; return null; }
+            // the same rules as when they were taken: a backup can't be made to write outside Assets/ or Packages/
+            foreach (var rel in last.Legacy.Select(x => x.Path).Concat(last.LegacyPlaced))
+                if (Legacy.Resolve(proj, rel, false, null, out _, out _) == null) { why = L.T("백업에 올바르지 않은 경로가 있습니다: ") + rel; return null; }
+            for (int i = 0; i < last.Legacy.Count; i++)
+            {
+                var src = Path.Combine(last.Dir, "legacy", i.ToString());
+                if (last.Legacy[i].Dir ? !Directory.Exists(src) : !File.Exists(src)) { why = L.T("백업에 예전 파일이 없습니다: ") + last.Legacy[i].Path; return null; }
+            }
             return last;
         }
 
@@ -100,6 +117,17 @@ namespace HaetaePm
                     var to = Path.Combine(stage, k);
                     Installer.Transaction.CopyDir(Path.Combine(b.Dir, "packages", k), to);
                     tx.Place(k, to);
+                }
+                // legacy items: what an undo put back goes out again; what the change took out comes back (never over a file there now)
+                foreach (var rel in b.LegacyPlaced)
+                    if (Legacy.Resolve(proj, rel, true, null, out _, out _) != null) tx.TakeOutLegacy(rel, null);
+                for (int i = 0; i < b.Legacy.Count; i++)
+                {
+                    var src = Path.Combine(b.Dir, "legacy", i.ToString());
+                    var to = Path.Combine(stage, "legacy-" + i);
+                    if (b.Legacy[i].Dir) Installer.Transaction.CopyDir(src, to); else File.Copy(src, to);
+                    if (File.Exists(src + ".meta")) File.Copy(src + ".meta", to + ".meta");
+                    tx.PlaceLegacy(b.Legacy[i].Path, to, b.Legacy[i].Dir);
                 }
                 if (b.HadManifest) tx.SaveManifestBytes(File.ReadAllBytes(b.ManifestPath));
                 else { tx.EditManifest(); if (File.Exists(proj.ManifestPath)) File.Delete(proj.ManifestPath); }

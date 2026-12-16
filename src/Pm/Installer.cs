@@ -49,6 +49,8 @@ namespace HaetaePm
         public int FailAfterPlacing = -1;
         /// <summary>What the backup calls this change (the app knows the display names); null: built from the package.</summary>
         public string Summary;
+        /// <summary>The legacy paths (plan.Legacy) the user ticked: moved into the backup with the install.</summary>
+        public List<string> Legacy = new List<string>();
         /// <summary>Stops fetching and checking (Prepare only; a change being written is never stopped halfway).</summary>
         public System.Threading.CancellationToken Cancel;
     }
@@ -142,6 +144,15 @@ namespace HaetaePm
                     tx.Place(f.Step.Package.Name, Path.Combine(stage, f.Step.Package.Name));
                     placed++;
                 }
+                // only what the plan offered and the user ticked, checked again now that the new packages are in place
+                var keep = HaetaePm.Legacy.Keep(proj, plan.Steps);
+                if (o.Legacy.Count > 0) tx.Summary += L.T("  ·  예전 파일 정리 ") + o.Legacy.Distinct(StringComparer.OrdinalIgnoreCase).Count() + L.T("개");
+                foreach (var rel in o.Legacy.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!plan.Legacy.Any(x => string.Equals(x.Path, rel, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException(L.T("고를 수 없는 예전 파일입니다: ") + rel);
+                    o.Progress?.Invoke(rel + L.T(" 정리하는 중…"));
+                    tx.TakeOutLegacy(rel, keep);
+                }
                 var m = tx.EditManifest();
                 var deps = m["dependencies"] as JsonObject ?? (JsonObject)(m["dependencies"] = new JsonObject());
                 var locked = m["locked"] as JsonObject ?? (JsonObject)(m["locked"] = new JsonObject());
@@ -172,14 +183,19 @@ namespace HaetaePm
         {
             if (!plan.Ok || !plan.Remove) throw new InvalidOperationException(string.Join("\n", plan.Errors));
             if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
-            proj.Installed.TryGetValue(plan.Target, out var gone);
-            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("제거: ") + (gone?.Title ?? plan.Target) + (gone?.Version != null ? " " + gone.Version : "") };
+            var names = plan.Gone.Count > 0 ? plan.Gone : new List<string> { plan.Target };
+            string Named(string n) { proj.Installed.TryGetValue(n, out var g); return (g?.Title ?? n) + (g?.Version != null ? " " + g.Version : ""); }
+            var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("제거: ") + string.Join(", ", names.Select(Named)) };
             try
             {
-                tx.TakeOut(plan.Target);
+                // all of them in one transaction: one undo puts every one back
+                foreach (var n in names) tx.TakeOut(n);
                 var m = tx.EditManifest();
-                (m["dependencies"] as JsonObject)?.Remove(plan.Target);
-                (m["locked"] as JsonObject)?.Remove(plan.Target);
+                foreach (var n in names)
+                {
+                    (m["dependencies"] as JsonObject)?.Remove(n);
+                    (m["locked"] as JsonObject)?.Remove(n);
+                }
                 tx.SaveManifest(m);
                 tx.Commit();
             }
@@ -204,6 +220,9 @@ namespace HaetaePm
             readonly List<string> hidden = new List<string>();
             readonly List<(string target, string old)> moved = new List<(string, string)>();
             readonly List<string> placed = new List<string>();
+            sealed class LegacyMove { public string Rel, Full, Tmp; public bool Dir, Meta; }
+            readonly List<LegacyMove> legacyMoved = new List<LegacyMove>();
+            readonly List<LegacyMove> legacyPlaced = new List<LegacyMove>();
             byte[] manifestBefore;
             bool manifestTouched, manifestExisted;
             string old;
@@ -239,6 +258,32 @@ namespace HaetaePm
                 moved.Add((t, to));
             }
 
+            /// <summary>An old folder or file (and its .meta) out of the project, into the backup on Commit.</summary>
+            public void TakeOutLegacy(string rel, ISet<string> keep)
+            {
+                var full = HaetaePm.Legacy.Resolve(proj, rel, true, keep, out var norm, out var why) ?? throw new IOException(rel + ": " + why);
+                old ??= NewHidden("old");
+                var box = Path.Combine(old, "legacy");
+                Directory.CreateDirectory(box);
+                var mv = new LegacyMove { Rel = norm, Full = full, Tmp = Path.Combine(box, legacyMoved.Count.ToString()), Dir = Directory.Exists(full) };
+                if (mv.Dir) Directory.Move(full, mv.Tmp); else File.Move(full, mv.Tmp);
+                legacyMoved.Add(mv);
+                if (File.Exists(full + ".meta")) { File.Move(full + ".meta", mv.Tmp + ".meta"); mv.Meta = true; }
+            }
+
+            /// <summary>Puts a legacy item back (undo). Never over something that is there now: returns false then.</summary>
+            public bool PlaceLegacy(string rel, string from, bool dir)
+            {
+                var full = HaetaePm.Legacy.Resolve(proj, rel, false, null, out var norm, out var why) ?? throw new IOException(rel + ": " + why);
+                if (Directory.Exists(full) || File.Exists(full)) return false;
+                Directory.CreateDirectory(Path.GetDirectoryName(full));
+                if (dir) Directory.Move(from, full); else File.Move(from, full);
+                var mv = new LegacyMove { Rel = norm, Full = full, Dir = dir };
+                legacyPlaced.Add(mv);
+                if (File.Exists(from + ".meta") && !File.Exists(full + ".meta")) { File.Move(from + ".meta", full + ".meta"); mv.Meta = true; }
+                return true;
+            }
+
             public void Place(string name, string from)
             {
                 TakeOut(name);
@@ -268,7 +313,7 @@ namespace HaetaePm
             {
                 // what was replaced goes to the backup folder, with the manifest as it was
                 bool backedUp = true;
-                if (moved.Count > 0 || manifestTouched)
+                if (moved.Count > 0 || manifestTouched || legacyMoved.Count > 0 || legacyPlaced.Count > 0)
                 {
                     try
                     {
@@ -277,6 +322,16 @@ namespace HaetaePm
                         File.WriteAllText(Path.Combine(dest, "project.txt"), proj.Path);
                         if (manifestBefore != null) File.WriteAllBytes(Path.Combine(dest, "vpm-manifest.json"), manifestBefore);
                         foreach (var (target, oldDir) in moved) MoveAcross(oldDir, Path.Combine(dest, "packages", Path.GetFileName(target)));
+                        var legacy = new JsonArray();
+                        for (int i = 0; i < legacyMoved.Count; i++)
+                        {
+                            var mv = legacyMoved[i];
+                            var to = Path.Combine(dest, "legacy", i.ToString());
+                            Directory.CreateDirectory(Path.Combine(dest, "legacy"));
+                            if (mv.Dir) MoveAcross(mv.Tmp, to); else File.Move(mv.Tmp, to);
+                            if (mv.Meta) File.Move(mv.Tmp + ".meta", to + ".meta");
+                            legacy.Add(new JsonObject { ["path"] = mv.Rel, ["dir"] = mv.Dir });
+                        }
                         // what this change did, so it can be undone: the packages it put in and the manifest it left
                         var rec = new JsonObject
                         {
@@ -284,6 +339,8 @@ namespace HaetaePm
                             ["placed"] = new JsonArray(placed.Select(p => (JsonNode)Path.GetFileName(p)).ToArray()),
                             ["after"] = File.Exists(proj.ManifestPath) ? VpmFetch.Sha256Hex(File.ReadAllBytes(proj.ManifestPath)) : "",
                             ["hadManifest"] = manifestBefore != null,
+                            ["legacy"] = legacy,
+                            ["legacyPlaced"] = new JsonArray(legacyPlaced.Select(m => (JsonNode)m.Rel).ToArray()),
                         };
                         File.WriteAllText(Path.Combine(dest, "change.json"), rec.ToJsonString(), new UTF8Encoding(false));
                         Prune(Path.GetDirectoryName(dest), 10);
@@ -298,6 +355,21 @@ namespace HaetaePm
             public void Rollback()
             {
                 foreach (var t in placed.AsEnumerable().Reverse()) TryDelete(t);
+                foreach (var mv in legacyPlaced.AsEnumerable().Reverse())
+                    try
+                    {
+                        if (mv.Dir) TryDelete(mv.Full); else if (File.Exists(mv.Full)) File.Delete(mv.Full);
+                        if (mv.Meta && File.Exists(mv.Full + ".meta")) File.Delete(mv.Full + ".meta");
+                    }
+                    catch (Exception) { }
+                foreach (var mv in legacyMoved.AsEnumerable().Reverse())
+                    try
+                    {
+                        if (mv.Dir ? !Directory.Exists(mv.Full) && Directory.Exists(mv.Tmp) : !File.Exists(mv.Full) && File.Exists(mv.Tmp))
+                        { if (mv.Dir) Directory.Move(mv.Tmp, mv.Full); else File.Move(mv.Tmp, mv.Full); }
+                        if (mv.Meta && !File.Exists(mv.Full + ".meta") && File.Exists(mv.Tmp + ".meta")) File.Move(mv.Tmp + ".meta", mv.Full + ".meta");
+                    }
+                    catch (Exception) { }
                 foreach (var (target, oldDir) in moved.AsEnumerable().Reverse())
                     try { if (!Directory.Exists(target) && Directory.Exists(oldDir)) Directory.Move(oldDir, target); } catch (Exception) { }
                 if (manifestTouched)
@@ -310,7 +382,9 @@ namespace HaetaePm
                 try { File.Delete(proj.ManifestPath + ".haetaepm-tmp"); } catch (Exception) { }
                 // a hidden folder still holding an old package (its move back failed) is kept, not deleted
                 foreach (var h in hidden)
-                    if (!moved.Any(m => m.old.StartsWith(h + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Directory.Exists(m.old))) TryDelete(h);
+                    if (!moved.Any(m => m.old.StartsWith(h + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Directory.Exists(m.old))
+                        && !legacyMoved.Any(m => m.Tmp.StartsWith(h + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && (Directory.Exists(m.Tmp) || File.Exists(m.Tmp) || File.Exists(m.Tmp + ".meta"))))
+                        TryDelete(h);
             }
 
             /// <summary>Writes the manifest exactly as these bytes (a restore puts back the very file that was there).</summary>

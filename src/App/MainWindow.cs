@@ -27,6 +27,7 @@ namespace HaetaePm.App
         ProjectState current;
         Page page = Page.Installed;
         string expanded;          // the package row showing its details
+        readonly HashSet<string> picked = new HashSet<string>(StringComparer.Ordinal);   // installed packages ticked for removal
         int addShown = 40;        // how many search results are shown
         bool busy, loaded;
 
@@ -286,7 +287,7 @@ namespace HaetaePm.App
                 var target = p;
                 item.Click += (_, _) =>
                 {
-                    if (current != target) { expanded = null; search.Text = ""; }
+                    if (current != target) { expanded = null; search.Text = ""; picked.Clear(); }
                     current = target;
                     if (page == Page.Repos || page == Page.Settings) page = Page.Installed;
                     RenderAll();
@@ -501,6 +502,26 @@ namespace HaetaePm.App
                 var ups = Updates(p).ToDictionary(u => u.have.Name, u => u.latest, StringComparer.Ordinal);
                 // updates first, then by name
                 var rows = p.Installed.Values.OrderBy(ip => ups.ContainsKey(ip.Name) ? 0 : 1).ThenBy(PkgTitle, StringComparer.CurrentCultureIgnoreCase).ToList();
+                picked.RemoveWhere(n => !p.Installed.ContainsKey(n));
+                if (picked.Count > 0)
+                {
+                    // what is ticked, and the one button that removes it
+                    var bar = new DockPanel { Background = Ui.Shade };
+                    var go = Ui.Button(L.T("선택한 패키지 지우기"), "ghost small danger");
+                    go.IsEnabled = !busy && !open && p.Exists;
+                    go.Margin = new Thickness(0, 6, 8, 6);
+                    go.Click += async (_, _) => await Remove(picked.ToList());
+                    DockPanel.SetDock(go, Dock.Right);
+                    bar.Children.Add(go);
+                    var none = Ui.Button(L.T("선택 해제"), "link");
+                    none.Margin = new Thickness(0, 0, 14, 0);
+                    none.Click += (_, _) => { picked.Clear(); FillList(); };
+                    DockPanel.SetDock(none, Dock.Right);
+                    bar.Children.Add(none);
+                    bar.Children.Add(new TextBlock { Text = picked.Count + L.T("개 선택됨"), Margin = new Thickness(12, 0), VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.Bold });
+                    list.Children.Add(bar);
+                    list.Children.Add(Divider());
+                }
                 for (int i = 0; i < rows.Count; i++)
                 {
                     if (i > 0) list.Children.Add(Divider());
@@ -635,7 +656,25 @@ namespace HaetaePm.App
             };
 
             var stack = new StackPanel();
-            stack.Children.Add(g);
+            if (have != null)
+            {
+                // installed: a box to tick it for removal (several can go at once)
+                var line = new DockPanel();
+                var tick = new CheckBox { IsChecked = picked.Contains(name), IsEnabled = can, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), MinWidth = 0 };
+                ToolTip.SetTip(tick, L.T("지울 패키지로 고르기"));
+                Avalonia.Automation.AutomationProperties.SetName(tick, title + L.T(" 고르기"));
+                tick.IsCheckedChanged += (_, _) =>
+                {
+                    if (tick.IsChecked == true) picked.Add(name); else picked.Remove(name);
+                    FillList();
+                };
+                DockPanel.SetDock(tick, Dock.Left);
+                line.Children.Add(tick);
+                g.Margin = new Thickness(0, 9, 8, 9);
+                line.Children.Add(g);
+                stack.Children.Add(line);
+            }
+            else stack.Children.Add(g);
             if (isOpen)
             {
                 var details = Details(name, have, info, can);
@@ -704,13 +743,6 @@ namespace HaetaePm.App
                 look.IsEnabled = !busy;
                 look.Click += async (_, _) => await CheckOnly(versions[Math.Max(0, pick.SelectedIndex)]);
                 bar.Children.Add(look);
-            }
-            if (have != null)
-            {
-                var rm = Ui.Button(L.T("제거"), "ghost small danger");
-                rm.IsEnabled = can;
-                rm.Click += async (_, _) => await Remove(name, PkgTitle(have));
-                bar.Children.Add(rm);
             }
             d.Children.Add(bar);
             return d;
@@ -1001,7 +1033,8 @@ namespace HaetaePm.App
                 try { files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token); }
                 catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
                 int answer;
-                while ((answer = await Dialogs.Review(overlay, plan, files)) >= 100)
+                var legacy = new List<string>();
+                while ((answer = await Dialogs.Review(overlay, plan, files, legacy)) >= 100)
                 {
                     // leave one out: plan again without it, and reuse what was already fetched and checked
                     targets = new Dictionary<string, SemVer>(targets, StringComparer.Ordinal);
@@ -1030,6 +1063,7 @@ namespace HaetaePm.App
                 o.AcceptHigh = answer == 2;
                 o.AcceptMoved = answer == 2;
                 if (summary != null) o.Summary = summary + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + f.Step.Package.Version));
+                o.Legacy = legacy.ToList();
                 overlay.Progress(L.T("설치하는 중"), L.T("실패하면 프로젝트를 설치 전 상태로 되돌립니다."));
                 var fresh = ProjectState.Load(p.Path);
                 await Task.Run(() => Installer.Apply(fresh, plan, files, o));
@@ -1048,21 +1082,25 @@ namespace HaetaePm.App
             }
         }
 
-        async Task Remove(string name, string title)
+        async Task Remove(List<string> names)
         {
             var p = current;
-            if (p == null || busy) return;
-            var plan = Planner.ForRemove(p, name);
+            if (p == null || busy || names.Count == 0) return;
+            var plan = Planner.ForRemove(p, names);
             if (!plan.Ok) { await Dialogs.Message(overlay, L.T("지울 수 없습니다"), plan.Errors); return; }
-            if (!await Dialogs.Confirm(overlay, title + L.T("을(를) 지울까요?"), L.T("지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다."), L.T("지우기"), danger: true)) return;
+            var titles = names.Select(n => p.Installed.TryGetValue(n, out var ip) ? PkgTitle(ip) : n).ToList();
+            var what = names.Count == 1 ? titles[0] : L.T("패키지 ") + names.Count + L.T("개");
+            var note = L.T("지운 패키지 폴더와 바뀌기 전 vpm-manifest.json은 백업 폴더에 보관합니다.");
+            if (names.Count > 1) note = string.Join(", ", titles) + "\n\n" + note + L.T(" '되돌리기' 한 번으로 모두 돌아옵니다.");
+            if (!await Dialogs.Confirm(overlay, what + L.T("을(를) 지울까요?"), note, L.T("지우기"), danger: true)) return;
             busy = true;
             try
             {
-                p.Installed.TryGetValue(name, out var gone);
-                var summary = L.T("제거: ") + title + (gone?.Version != null ? " " + gone.Version : "");
+                var summary = L.T("제거: ") + string.Join(", ", names.Select((n, i) => titles[i] + (p.Installed.TryGetValue(n, out var g) && g.Version != null ? " " + g.Version : "")));
                 await Task.Run(() => Installer.Remove(ProjectState.Load(p.Path), plan, new InstallOptions { Paths = paths, Summary = summary }));
                 expanded = null;
-                Toast(title + L.T("을(를) 지웠습니다."));
+                picked.Clear();
+                Toast(what + L.T("을(를) 지웠습니다."));
             }
             catch (Exception e)
             {

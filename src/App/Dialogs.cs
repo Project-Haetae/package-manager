@@ -200,8 +200,9 @@ namespace HaetaePm.App
         /// 100 + i: leave out the package of files[i] (offered when more than one package was asked for, as in 모두 업데이트).
         /// 위험 needs the box ticked (except VRChat's own SDK files); a package that could not be fetched or checked cannot be installed at all.
         /// </summary>
-        public static Task<int> Review(Overlay ov, Plan plan, List<Checked> files)
+        public static Task<int> Review(Overlay ov, Plan plan, List<Checked> files, List<string> legacyPicked = null)
         {
+            legacyPicked?.Clear();
             var worst = files.Max(f => f.Verdict);
             bool anyError = files.Any(f => f.Error != null);
             bool consent = files.Any(f => f.NeedsConsent);
@@ -234,6 +235,25 @@ namespace HaetaePm.App
             panel.Children.Add(list);
             foreach (var m in plan.Moved) panel.Children.Add(Ui.Text("· " + m, fg: Ui.Warn, wrap: true));
             foreach (var n in plan.Notes) panel.Children.Add(Ui.Text("· " + n, "faint", wrap: true));
+
+            // old files the packages ask to remove: nothing goes unless ticked, and what goes is kept in the backup
+            if (plan.Legacy.Count > 0 && legacyPicked != null)
+            {
+                var box = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 0) };
+                box.Children.Add(Ui.Text(L.T("예전 파일 정리"), bold: true));
+                box.Children.Add(Ui.Text(L.T("패키지가 설치할 때 지우라고 적어 둔 예전 파일입니다. 고른 것만 백업 폴더로 옮기고, '되돌리기'로 다시 돌아옵니다."), "sub", wrap: true));
+                foreach (var item in plan.Legacy)
+                {
+                    var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                    line.Children.Add(Ui.Text(item.Path + (item.Folder ? "/" : "")));
+                    line.Children.Add(Ui.Text(item.From, "faint"));
+                    var tick = new CheckBox { Content = line, IsChecked = false };
+                    var rel = item.Path;
+                    tick.IsCheckedChanged += (_, _) => { if (tick.IsChecked == true) { if (!legacyPicked.Contains(rel)) legacyPicked.Add(rel); } else legacyPicked.Remove(rel); };
+                    box.Children.Add(tick);
+                }
+                panel.Children.Add(box);
+            }
 
             // the box and the buttons stay in sight however long the details get
             var footer = new DockPanel();
