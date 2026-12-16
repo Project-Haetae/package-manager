@@ -160,7 +160,8 @@ namespace HaetaePm.App
         }
 
         /// <summary>
-        /// What will be installed and what the check found, before anything is written. Result: 0 cancel, 1 install, 2 install and the 위험 box was ticked.
+        /// What will be installed and what the check found, before anything is written. Result: 0 cancel, 1 install, 2 install and the 위험 box was ticked,
+        /// 100 + i: leave out the package of files[i] (offered when more than one package was asked for, as in 모두 업데이트).
         /// 위험 needs the box ticked (except VRChat's own SDK files); a package that could not be fetched or checked cannot be installed at all.
         /// </summary>
         public static Task<int> Review(Overlay ov, Plan plan, List<Checked> files)
@@ -182,10 +183,12 @@ namespace HaetaePm.App
 
             var rows = new StackPanel { Spacing = 0 };
             var list = new Border { Margin = new Thickness(0, 10, 0, 6), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Child = rows };
+            bool canLeave = files.Count(f => f.Step.Direct) > 1;
             for (int i = 0; i < files.Count; i++)
             {
                 if (i > 0) rows.Children.Add(new Border { Height = 1, Background = Ui.Line });
-                rows.Children.Add(Row(files[i]));
+                int at = i;
+                rows.Children.Add(Row(files[i], canLeave && files[i].Step.Direct ? () => ov.Close(100 + at) : null));
             }
             panel.Children.Add(list);
             foreach (var n in plan.Notes) panel.Children.Add(Ui.Text("· " + n, "faint", wrap: true));
@@ -240,15 +243,25 @@ namespace HaetaePm.App
             wrap.Children.Add(holder);
             return wrap;
         }
-        static Control Row(Checked f)
+        static Control Row(Checked f, Action leaveOut = null)
         {
             var pv = f.Step.Package;
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(0, 10) };
 
             var body = new StackPanel { Spacing = 3 };
-            var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            title.Children.Add(Ui.Text(pv.Title, bold: true));
-            title.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : L.T("새로 설치  ") + pv.Version, "sub"));
+            var title = new DockPanel();
+            if (leaveOut != null)
+            {
+                var leave = Ui.Button(L.T("이번에는 빼기"), "link small");
+                ToolTip.SetTip(leave, L.T("이 패키지는 이번에 설치하지 않고, 나머지만 다시 확인합니다."));
+                leave.Click += (_, _) => leaveOut();
+                DockPanel.SetDock(leave, Dock.Right);
+                title.Children.Add(leave);
+            }
+            var names = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            names.Children.Add(Ui.Text(pv.Title, bold: true));
+            names.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : L.T("새로 설치  ") + pv.Version, "sub"));
+            title.Children.Add(names);
             body.Children.Add(title);
             if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != L.T("선택한 패키지")) body.Children.Add(Ui.Text(f.Step.Why, "faint"));
             bool official = ReportView.Calm(f);

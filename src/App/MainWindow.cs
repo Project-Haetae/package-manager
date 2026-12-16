@@ -68,7 +68,10 @@ namespace HaetaePm.App
             reposNav.Click += (_, _) => { page = Page.Repos; RenderAll(); };
 
             var side = new DockPanel { Background = Ui.Side };
-            DockPanel.SetDock(brand, Dock.Top); side.Children.Add(brand);
+            var brandButton = Ui.Plain(brand, L.T("이 앱에 대해"));
+            ToolTip.SetTip(brandButton, L.T("이 앱에 대해"));
+            brandButton.Click += async (_, _) => await Intro();
+            DockPanel.SetDock(brandButton, Dock.Top); side.Children.Add(brandButton);
             DockPanel.SetDock(projHead, Dock.Top); side.Children.Add(projHead);
             var sideFoot = new StackPanel();
             sideFoot.Children.Add(new Border { Height = 1, Background = Ui.Line });
@@ -100,7 +103,17 @@ namespace HaetaePm.App
 
             search.TextChanged += (_, _) => { addShown = 40; expanded = null; if (page == Page.Add) FillList(); };
             KeyDown += OnKey;
-            Opened += async (_, _) => await LoadAll();
+            Opened += async (_, _) =>
+            {
+                await LoadAll();
+                // the first start explains what this app does and doesn't; a mark in our folder keeps it to once
+                var seen = Path.Combine(paths.DataFolder, "intro-seen.txt");
+                if (!File.Exists(seen))
+                {
+                    try { Directory.CreateDirectory(paths.DataFolder); File.WriteAllText(seen, DateTime.UtcNow.ToString("o")); } catch (Exception) { }
+                    await Intro();
+                }
+            };
         }
 
         void OnKey(object sender, KeyEventArgs e)
@@ -260,7 +273,7 @@ namespace HaetaePm.App
             if (last != null)
             {
                 var undo = Ui.Button(L.T("되돌리기"), "ghost small");
-                ToolTip.SetTip(undo, L.T("마지막 작업 전으로: ") + last.Summary);
+                ToolTip.SetTip(undo, L.T("마지막 작업 전으로: ") + Pretty(last.Summary));
                 undo.IsEnabled = !busy && !open;
                 undo.Click += async (_, _) => await Undo(last);
                 actions.Children.Add(undo);
@@ -667,7 +680,32 @@ namespace HaetaePm.App
                 List<Checked> files;
                 try { files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token); }
                 catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
-                var answer = await Dialogs.Review(overlay, plan, files);
+                int answer;
+                while ((answer = await Dialogs.Review(overlay, plan, files)) >= 100)
+                {
+                    // leave one out: plan again without it, and reuse what was already fetched and checked
+                    targets = new Dictionary<string, SemVer>(targets, StringComparer.Ordinal);
+                    targets.Remove(files[answer - 100].Step.Package.Name);
+                    if (targets.Count == 0) return;
+                    var again = Planner.ForInstall(cat, p, targets);
+                    if (!again.Ok) { await Dialogs.Message(overlay, L.T("설치할 수 없습니다"), again.Errors.Count > 0 ? again.Errors : new List<string> { L.T("설치할 것이 없습니다.") }); return; }
+                    var seen = new Dictionary<string, Checked>(StringComparer.Ordinal);
+                    foreach (var f in files) seen[f.Step.Package.Name + "@" + f.Step.Package.Version] = f;
+                    var missing = new Plan { Target = again.Target };
+                    missing.Steps.AddRange(again.Steps.Where(s => !seen.ContainsKey(s.Package.Name + "@" + s.Package.Version)));
+                    if (missing.Steps.Count > 0)
+                    {
+                        overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."), stop.Cancel);
+                        try { foreach (var f in await Stoppable(() => Installer.Prepare(missing, o), stop.Token)) seen[f.Step.Package.Name + "@" + f.Step.Package.Version] = f; }
+                        catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
+                    }
+                    plan = again;
+                    files = again.Steps.Select(s =>
+                    {
+                        var c = seen[s.Package.Name + "@" + s.Package.Version];
+                        return new Checked { Step = s, Zip = c.Zip, Sha = c.Sha, Report = c.Report, Error = c.Error };
+                    }).ToList();
+                }
                 if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
                 overlay.Progress(L.T("설치하는 중"), L.T("실패하면 프로젝트를 설치 전 상태로 되돌립니다."));
@@ -757,6 +795,49 @@ namespace HaetaePm.App
             return await task;
         }
 
+        static readonly System.Text.RegularExpressions.Regex PackageId = new System.Text.RegularExpressions.Regex(@"(?<![\w.\-])[a-z0-9][a-z0-9_\-]*(?:\.[a-z0-9_\-]+)+(?![\w.\-])");
+
+        /// <summary>A change's summary with package names (com.vrchat.worlds) shown as their display names, as older backups wrote the names.</summary>
+        string Pretty(string summary)
+        {
+            if (string.IsNullOrEmpty(summary)) return summary;
+            return PackageId.Replace(summary, m => cat.Versions(m.Value).FirstOrDefault()?.Title ?? m.Value);
+        }
+
+        /// <summary>What this app is and is not, shown once on first start and again from the name at the top left.</summary>
+        async Task Intro()
+        {
+            if (busy || overlay.Asking) return;
+            var panel = new StackPanel { Spacing = 10 };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            head.Children.Add(Ui.Logo(28, Ui.Ink, 6));
+            head.Children.Add(Ui.Text(L.T("Haetae 패키지 매니저"), "head"));
+            panel.Children.Add(head);
+            panel.Children.Add(Ui.Text(L.T("실험 기능입니다. VCC처럼 VPM 패키지를 설치하고 업데이트하지만, 설치하기 전에 Haetae로 먼저 검사합니다."), fg: Ui.Ink, wrap: true));
+            foreach (var line in new[]
+            {
+                L.T("받은 패키지는 디스크에 쓰지 않고 메모리에서 검사합니다. 패키지의 코드는 실행하지 않습니다."),
+                L.T("검사는 파일과 코드를 읽어 보는 정적 검사입니다. 위험 표시가 곧 악성이라는 뜻은 아니고, 표시가 없다고 안전이 보장되지도 않습니다. 위험 표시가 있으면 '자세히 보기'에서 근거를 확인하세요."),
+                L.T("VCC의 설정과 저장소는 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요."),
+                L.T("바꾸기 전의 파일은 백업에 남고, 마지막 작업은 되돌릴 수 있습니다. Unity에서 프로젝트가 열려 있으면 바꾸지 않습니다."),
+            })
+            {
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("16,*") };
+                g.Children.Add(Ui.Text("·", "sub"));
+                var t = Ui.Text(line, "sub", wrap: true);
+                Grid.SetColumn(t, 1);
+                g.Children.Add(t);
+                panel.Children.Add(g);
+            }
+            panel.Children.Add(Ui.Text(L.T("이 안내는 왼쪽 위의 이름을 누르면 다시 볼 수 있습니다."), "faint", wrap: true));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var go = Ui.Button(L.T("시작하기"), "primary");
+            go.IsDefault = true;
+            go.Click += (_, _) => overlay.Close(1);
+            row.Children.Add(go);
+            await overlay.Show(panel, 560, row);
+        }
+
         /// <summary>Whether this project has any backup folder (cheap: no file is read).</summary>
         bool HasHistory(ProjectState p)
         {
@@ -784,7 +865,7 @@ namespace HaetaePm.App
                 var g = new Grid { ColumnDefinitions = new ColumnDefinitions("120,*,Auto"), Margin = new Thickness(0, 6) };
                 var when = b.Time == default ? "" : b.Time.Date == DateTime.Today ? b.Time.ToString("HH:mm") : b.Time.ToString(L.T("M월 d일 HH:mm"));
                 g.Children.Add(Ui.Text(when, "faint"));
-                var what = Ui.Text(b.Summary ?? "", fg: Ui.Ink, wrap: true);
+                var what = Ui.Text(Pretty(b.Summary) ?? "", fg: Ui.Ink, wrap: true);
                 Grid.SetColumn(what, 1);
                 g.Children.Add(what);
                 if (last != null && string.Equals(last.Dir, b.Dir, StringComparison.OrdinalIgnoreCase))
@@ -820,13 +901,13 @@ namespace HaetaePm.App
             if (p == null || busy) return;
             var when = last.Time == default ? "" : (last.Time.Date == DateTime.Today ? last.Time.ToString("HH:mm") : last.Time.ToString(L.T("M월 d일 HH:mm"))) + "   ";
             if (!await Dialogs.Confirm(overlay, L.T("마지막 작업을 되돌릴까요?"),
-                when + last.Summary + L.T("\n\n이 작업 전의 패키지와 vpm-manifest.json으로 돌아갑니다. 지금 상태도 백업에 남기므로, 되돌린 것을 다시 되돌릴 수 있습니다."), L.T("되돌리기"))) return;
+                when + Pretty(last.Summary) + L.T("\n\n이 작업 전의 패키지와 vpm-manifest.json으로 돌아갑니다. 지금 상태도 백업에 남기므로, 되돌린 것을 다시 되돌릴 수 있습니다."), L.T("되돌리기"))) return;
             busy = true;
             try
             {
                 await Task.Run(() => Backups.Undo(ProjectState.Load(p.Path), last, new InstallOptions { Paths = paths }));
                 expanded = null;
-                Toast(L.T("되돌렸습니다: ") + last.Summary);
+                Toast(L.T("되돌렸습니다: ") + Pretty(last.Summary));
             }
             catch (Exception e)
             {
