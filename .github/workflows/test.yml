@@ -1,0 +1,38 @@
+# Builds the app and runs the engine's tests (fake repositories and temporary projects only, no network).
+# Locked down: read-only token, no secrets, actions pinned to a commit, the token not kept in the checkout.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 9.0.x
+      - name: Build the app
+        shell: pwsh
+        run: dotnet build src/App -c Release -nologo -o out/app
+      - name: Tests
+        shell: pwsh
+        run: |
+          dotnet build tests/PmTests -nologo -o out/tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./out/tests/PmTests.exe
