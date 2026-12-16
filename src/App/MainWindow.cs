@@ -19,7 +19,7 @@ namespace HaetaePm.App
 {
     sealed class MainWindow : Window
     {
-        enum Page { Installed, Add, Repos }
+        enum Page { Installed, Add, Repos, Settings }
 
         readonly AppPaths paths = Program.Paths;
         Catalog cat = new Catalog();
@@ -33,6 +33,7 @@ namespace HaetaePm.App
         readonly Overlay overlay;
         readonly StackPanel sideProjects = new StackPanel { Spacing = 2 };
         readonly Button reposNav = Ui.Plain(null, L.T("저장소"));
+        readonly Button settingsNav = Ui.Plain(null, L.T("설정"));
         readonly Border main = new Border();
         readonly StackPanel list = new StackPanel();
         readonly TextBlock resultCount = Ui.Text("", "faint");
@@ -66,6 +67,7 @@ namespace HaetaePm.App
 
             var sideScroll = new ScrollViewer { Content = sideProjects };
             reposNav.Click += (_, _) => { page = Page.Repos; RenderAll(); };
+            settingsNav.Click += (_, _) => { page = Page.Settings; RenderAll(); };
 
             var side = new DockPanel { Background = Ui.Side };
             var brandButton = Ui.Plain(brand, L.T("이 앱에 대해"));
@@ -76,6 +78,7 @@ namespace HaetaePm.App
             var sideFoot = new StackPanel();
             sideFoot.Children.Add(new Border { Height = 1, Background = Ui.Line });
             sideFoot.Children.Add(reposNav);
+            sideFoot.Children.Add(settingsNav);
             sideFoot.Children.Add(LanguageRow());
             DockPanel.SetDock(sideFoot, Dock.Bottom); side.Children.Add(sideFoot);
             side.Children.Add(sideScroll);
@@ -205,7 +208,7 @@ namespace HaetaePm.App
                     L.T("이대로 열면 Unity 안의 VRChat SDK가 빠진 패키지를 검사 없이 받아 올 수 있습니다. 먼저 '빠진 패키지 받기'로 검사한 뒤 받는 것을 권합니다."),
                     L.T("그래도 열기"), danger: true))
                 return;
-            var editors = await Task.Run(() => UnityEditors.All());
+            var editors = await Task.Run(() => UnityEditors.All(paths));
             var ed = UnityEditors.For(p.UnityVersion, editors);
             if (ed == null)
             {
@@ -250,7 +253,7 @@ namespace HaetaePm.App
         void RenderAll()
         {
             RenderSide();
-            main.Child = page == Page.Repos ? ReposPage() : current == null ? EmptyPage() : ProjectPage();
+            main.Child = page == Page.Repos ? ReposPage() : page == Page.Settings ? SettingsPage() : current == null ? EmptyPage() : ProjectPage();
             // a different page or project eases in; re-renders of the same one stay put
             var shown = page + "|" + current?.Path;
             if (shown != lastShown) { lastShown = shown; Motion.In(main.Child, 6, 180); }
@@ -262,7 +265,7 @@ namespace HaetaePm.App
             sideProjects.Children.Clear();
             foreach (var p in projects)
             {
-                bool sel = page != Page.Repos && p == current;
+                bool sel = page != Page.Repos && page != Page.Settings && p == current;
                 var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
                 // a thin green edge marks the open project
                 var edge = new Border { Child = g, BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = sel ? Ui.Good : Brushes.Transparent, Padding = new Thickness(13, 8, 16, 8) };
@@ -285,7 +288,7 @@ namespace HaetaePm.App
                 {
                     if (current != target) { expanded = null; search.Text = ""; }
                     current = target;
-                    if (page == Page.Repos) page = Page.Installed;
+                    if (page == Page.Repos || page == Page.Settings) page = Page.Installed;
                     RenderAll();
                 };
                 sideProjects.Children.Add(item);
@@ -303,6 +306,8 @@ namespace HaetaePm.App
             rg.Children.Add(right);
             reposNav.Content = rg;
             reposNav.Classes.Set("selected", page == Page.Repos);
+            settingsNav.Content = new Border { Margin = new Thickness(16, 10), Child = Ui.Text(L.T("설정"), bold: true, fg: page == Page.Settings ? Ui.Ink : Brush.Parse("#D0D0D0")) };
+            settingsNav.Classes.Set("selected", page == Page.Settings);
         }
 
         static string ShortUnity(string v)
@@ -743,10 +748,17 @@ namespace HaetaePm.App
                 t.Children.Add(Ui.Text(RepoName(r), bold: true));
                 if (r.VrchatOfficial) t.Children.Add(Ui.Text(L.T("VRChat 공식"), fg: Ui.Good, size: 12));
                 else if (r.Official) t.Children.Add(Ui.Text(L.T("VRChat 큐레이션"), "sub"));
-                else t.Children.Add(Ui.Text(r.Own ? L.T("이 앱에서 추가") : "VCC", "faint"));
+                else if (!r.Local) t.Children.Add(Ui.Text(r.Own ? L.T("이 앱에서 추가") : "VCC", "faint"));
                 col.Children.Add(t);
                 var host = Ui.Host(r.Url);
-                col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + L.T("목록 받은 때: ") + Ui.Ago(r.ListingTime), "faint"));
+                if (r.Local)
+                {
+                    var manage = Ui.Button(L.T("설정에서 관리"), "link small");
+                    manage.HorizontalAlignment = HorizontalAlignment.Left;
+                    manage.Click += (_, _) => { page = Page.Settings; RenderAll(); };
+                    col.Children.Add(manage);
+                }
+                else col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + L.T("목록 받은 때: ") + Ui.Ago(r.ListingTime), "faint"));
                 foreach (var pr in r.Problems.Take(3)) col.Children.Add(Ui.Text(pr, fg: Ui.Warn, size: 12, wrap: true));
                 g.Children.Add(col);
                 var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
@@ -770,6 +782,147 @@ namespace HaetaePm.App
             dock.Children.Add(head);
             dock.Children.Add(new ScrollViewer { Content = content });
             return dock;
+        }
+
+        Control SettingsPage()
+        {
+            var head = new StackPanel { Spacing = 4, Margin = new Thickness(24, 20, 24, 0) };
+            head.Children.Add(Ui.Text(L.T("설정"), size: 20, bold: true));
+            head.Children.Add(Ui.Text(L.T("이 앱에서만 쓰는 설정입니다. VCC의 설정은 바꾸지 않습니다."), "sub", wrap: true));
+            var content = new StackPanel { Margin = new Thickness(24, 10, 24, 24), Spacing = 6 };
+
+            Control Section(string title, string note, Button action)
+            {
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 18, 0, 2) };
+                var t = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 20, 0) };
+                t.Children.Add(Ui.Text(title, bold: true, size: 15));
+                if (note != null) t.Children.Add(Ui.Text(note, "faint", wrap: true));
+                g.Children.Add(t);
+                if (action != null) { action.VerticalAlignment = VerticalAlignment.Bottom; Grid.SetColumn(action, 1); g.Children.Add(action); }
+                return g;
+            }
+            Control Rows(List<Control> items)
+            {
+                var rows = new StackPanel();
+                for (int i = 0; i < items.Count; i++) { if (i > 0) rows.Children.Add(Divider()); rows.Children.Add(items[i]); }
+                return new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Child = rows };
+            }
+            Control Row(string title, string sub, string tag, Button act, string warn = null)
+            {
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(8, 9) };
+                var col = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 0) };
+                var t = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                t.Children.Add(Ui.Text(title, bold: true));
+                if (tag != null) t.Children.Add(Ui.Text(tag, "faint"));
+                col.Children.Add(t);
+                if (sub != null) { var s = Ui.Text(sub, "faint"); s.TextTrimming = TextTrimming.PrefixCharacterEllipsis; col.Children.Add(s); }
+                if (warn != null) col.Children.Add(Ui.Text(warn, fg: Ui.Warn, size: 12, wrap: true));
+                g.Children.Add(col);
+                if (act != null) { act.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(act, 1); g.Children.Add(act); }
+                return g;
+            }
+
+            // Unity editors
+            var addEditor = Ui.Button(L.T("+ 에디터 추가"), "ghost small");
+            addEditor.IsEnabled = !busy;
+            addEditor.Click += async (_, _) => await AddEditor();
+            content.Children.Add(Section(L.T("Unity 에디터"), L.T("Unity Hub로 설치한 에디터는 자동으로 찾습니다. 어느 에디터든 열기 전에 Unity Technologies의 서명을 확인합니다."), addEditor));
+            var eds = UnityEditors.All(paths).OrderByDescending(e => e.Version, Comparer<string>.Create(CompareUnity)).ToList();
+            var edRows = new List<Control>();
+            foreach (var e in eds)
+            {
+                Button take = null;
+                if (e.Added)
+                {
+                    take = Ui.Button(L.T("빼기"), "link");
+                    var exe = e.Exe;
+                    take.Click += async (_, _) => { UnityEditors.Remove(paths, exe); Toast(L.T("에디터를 뺐습니다: ") + exe); RenderAll(); await Task.CompletedTask; };
+                }
+                edRows.Add(Row("Unity " + e.Version, e.Exe, e.Added ? L.T("직접 추가") : "Unity Hub", take));
+            }
+            if (edRows.Count == 0) edRows.Add(Row(L.T("찾은 에디터가 없습니다"), null, null, null));
+            content.Children.Add(Rows(edRows));
+
+            // folders
+            content.Children.Add(Section(L.T("폴더"), null, null));
+            Button Change(string title, Action<string> set)
+            {
+                var b = Ui.Button(L.T("바꾸기"), "link");
+                b.IsEnabled = !busy;
+                b.Click += async (_, _) =>
+                {
+                    var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+                    var f = picked.FirstOrDefault()?.TryGetLocalPath();
+                    if (string.IsNullOrEmpty(f)) return;
+                    set(f);
+                    RenderAll();
+                };
+                return b;
+            }
+            content.Children.Add(Rows(new List<Control>
+            {
+                Row(L.T("새 프로젝트를 만드는 곳"), Folders.NewProjects(paths), null, Change(L.T("새 프로젝트를 둘 폴더 고르기"), f => Folders.SetNewProjects(paths, f))),
+                Row(L.T("백업을 저장하는 곳"), Folders.Backups(paths), null, Change(L.T("백업을 둘 폴더 고르기"), f => Folders.SetBackups(paths, f))),
+            }));
+
+            // package folders on this computer
+            var addLocal = Ui.Button(L.T("+ 패키지 폴더 추가"), "ghost small");
+            addLocal.IsEnabled = !busy;
+            addLocal.Click += async (_, _) => await AddLocalPackage();
+            content.Children.Add(Section(L.T("내 컴퓨터의 패키지"), L.T("package.json이 있는 패키지 폴더를 추가하면 '추가하기'에 나옵니다. 설치할 때 다른 패키지처럼 메모리에서 묶어서 검사합니다. 폴더 안의 링크와 .git 폴더는 넣지 않습니다."), addLocal));
+            var locRows = new List<Control>();
+            foreach (var e in LocalPackages.List(paths))
+            {
+                string problem;
+                var pv = LocalPackages.Read(e.Folder, null, out problem);
+                Button take = null;
+                if (!e.FromVcc)
+                {
+                    take = Ui.Button(L.T("빼기"), "link");
+                    var folder = e.Folder;
+                    take.Click += async (_, _) => { LocalPackages.Remove(paths, folder); Toast(L.T("패키지 폴더를 뺐습니다: ") + folder); await LoadAll(current?.Path); };
+                }
+                locRows.Add(Row(pv != null ? pv.Title + "  " + pv.Version : Path.GetFileName(e.Folder), e.Folder, e.FromVcc ? "VCC" : L.T("이 앱에서 추가"), take, problem));
+            }
+            if (locRows.Count == 0) locRows.Add(Row(L.T("추가한 패키지 폴더가 없습니다"), null, null, null));
+            content.Children.Add(Rows(locRows));
+
+            var dock = new DockPanel();
+            DockPanel.SetDock(head, Dock.Top);
+            dock.Children.Add(head);
+            dock.Children.Add(new ScrollViewer { Content = content });
+            return dock;
+        }
+
+        async Task AddEditor()
+        {
+            if (busy || overlay.Asking) return;
+            var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = L.T("Unity.exe 고르기"), AllowMultiple = false,
+                FileTypeFilter = new[] { new FilePickerFileType("Unity.exe") { Patterns = new[] { "Unity.exe" } } },
+            });
+            var exe = picked.FirstOrDefault()?.TryGetLocalPath();
+            if (string.IsNullOrEmpty(exe)) return;
+            string version = null;
+            var problem = await Task.Run(() => UnityEditors.AddProblem(paths, exe, out version));
+            if (problem != null) { await Dialogs.Message(overlay, L.T("에디터를 추가할 수 없습니다"), new[] { problem }); return; }
+            UnityEditors.Add(paths, exe);
+            Toast(L.T("에디터를 추가했습니다: Unity ") + version);
+            RenderAll();
+        }
+
+        async Task AddLocalPackage()
+        {
+            if (busy || overlay.Asking) return;
+            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = L.T("패키지 폴더 고르기 (package.json이 있는 폴더)"), AllowMultiple = false });
+            var folder = picked.FirstOrDefault()?.TryGetLocalPath();
+            if (string.IsNullOrEmpty(folder)) return;
+            var problem = LocalPackages.AddProblem(paths, folder);
+            if (problem != null) { await Dialogs.Message(overlay, L.T("추가할 수 없습니다"), new[] { problem }); return; }
+            LocalPackages.Add(paths, folder);
+            Toast(L.T("패키지 폴더를 추가했습니다: ") + folder);
+            await LoadAll(current?.Path);
         }
 
         // ---------------------------------------------------------------- actions
@@ -810,7 +963,7 @@ namespace HaetaePm.App
             bool stale = DateTime.UtcNow - oldest > TimeSpan.FromDays(7);
             info.Text = text + L.T("   ·   목록 받은 때: ") + Ui.Ago(oldest) + (stale ? L.T("  (오래됨, 새로 고치면 새 버전이 보일 수 있습니다)") : "");
             info.Foreground = stale ? Ui.Warn : Ui.Faint;
-            ToolTip.SetTip(info, string.Join("\n", cat.Repos.Select(r => RepoName(r) + ": " + Ui.Ago(r.ListingTime))));
+            ToolTip.SetTip(info, string.Join("\n", cat.Repos.Where(r => !r.Local).Select(r => RepoName(r) + ": " + Ui.Ago(r.ListingTime))));
         }
 
         /// <summary>What just happened, in the status line at the bottom (stays until the next action).</summary>
@@ -1265,9 +1418,12 @@ namespace HaetaePm.App
         async Task BackupProject(ProjectState p)
         {
             if (busy || overlay.Asking) return;
+            var startAt = Folders.Backups(paths);
+            var start = Directory.Exists(startAt) ? await StorageProvider.TryGetFolderFromPathAsync(startAt) : null;
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = L.T("백업 파일 저장"),
+                SuggestedStartLocation = start,
                 SuggestedFileName = p.Name + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".zip",
                 DefaultExtension = "zip",
                 ShowOverwritePrompt = true,
@@ -1277,6 +1433,7 @@ namespace HaetaePm.App
             if (string.IsNullOrEmpty(zip)) return;
             var problem = ProjectBackup.TargetProblem(p.Path, zip);
             if (problem != null) { await Dialogs.Message(overlay, L.T("백업을 만들 수 없습니다"), new[] { problem }); return; }
+            Folders.SetBackups(paths, Path.GetDirectoryName(zip));
 
             busy = true;
             try
@@ -1332,20 +1489,11 @@ namespace HaetaePm.App
             else if (a == 2) await CreateProject();
         }
 
-        string NewProjectFolderFile => Path.Combine(paths.DataFolder, "new-project-folder.txt");
-
-        string NewProjectFolder()
-        {
-            try { var t = File.Exists(NewProjectFolderFile) ? File.ReadAllText(NewProjectFolderFile).Trim() : null; if (!string.IsNullOrEmpty(t)) return t; } catch (Exception) { }
-            var v = VccSettings.Read(paths).DefaultProjectPath;
-            if (!string.IsNullOrEmpty(v)) return v;
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VRChat Projects");
-        }
 
         async Task CreateProject()
         {
             if (busy || overlay.Asking) return;
-            string name = "", parent = NewProjectFolder();
+            string name = "", parent = Folders.NewProjects(paths);
             var kind = NewProject.Kind.World;
             while (true)
             {
@@ -1400,10 +1548,10 @@ namespace HaetaePm.App
             {
                 string unity = null;
                 if (NewProject.Template(paths, kind) == null)
-                    unity = (await Task.Run(() => UnityEditors.All())).Select(e => e.Version).Where(v => v.StartsWith("2022.3.")).OrderByDescending(v => v, Comparer<string>.Create(CompareUnity)).FirstOrDefault();
+                    unity = (await Task.Run(() => UnityEditors.All(paths))).Select(e => e.Version).Where(v => v.StartsWith("2022.3.")).OrderByDescending(v => v, Comparer<string>.Create(CompareUnity)).FirstOrDefault();
                 var k = kind; var pa = parent; var na = name;
                 made = await Task.Run(() => NewProject.Create(paths, k, pa, na, unity));
-                try { Directory.CreateDirectory(paths.DataFolder); File.WriteAllText(NewProjectFolderFile, parent); } catch (Exception) { }
+                Folders.SetNewProjects(paths, parent);
             }
             catch (Exception e)
             {

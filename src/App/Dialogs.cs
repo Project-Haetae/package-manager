@@ -217,7 +217,10 @@ namespace HaetaePm.App
                 : onlyOfficial ? L.T("VRChat 공식 SDK입니다. SDK의 기능 특성상 위험으로 표시될 수 있습니다.")
                 : worst == Severity.Medium ? L.T("확인이 필요한 패키지가 있습니다.")
                 : L.T("알려진 위험 신호를 찾지 못했습니다."), size: 15, bold: true, fg: color, wrap: true));
-            panel.Children.Add(Ui.Text(L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다."), "sub", wrap: true));
+            int local = files.Count(f => f.Step.Package.LocalFolder != null);
+            panel.Children.Add(Ui.Text(local == 0 ? L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다.")
+                : local == files.Count ? L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 내 컴퓨터의 폴더를 메모리에서 묶어서 검사했습니다.")
+                : L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일과 내 컴퓨터의 폴더는 메모리에서만 검사했습니다."), "sub", wrap: true));
 
             var rows = new StackPanel { Spacing = 0 };
             var list = new Border { Margin = new Thickness(0, 10, 0, 6), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Child = rows };

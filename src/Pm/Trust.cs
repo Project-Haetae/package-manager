@@ -144,7 +144,7 @@ namespace HaetaePm
             var list = new List<RepoChange>();
             foreach (var r in cat.Repos)
             {
-                if (r.Key == null || r.Count == 0) continue;
+                if (r.Key == null || r.Count == 0 || r.Local) continue;
                 try
                 {
                     var file = FileFor(paths, r);

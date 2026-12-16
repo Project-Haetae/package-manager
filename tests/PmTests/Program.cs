@@ -52,6 +52,8 @@ static class Program
         Run("project list: take out, bring back", ProjectList);
         Run("project backup: no Library, no links", Backup);
         Run("new project: settings only, SDK later", NewProj);
+        Run("settings: folders and hand-added editors", Settings);
+        Run("local package folders: checked like a download", Local);
         }
         finally
         {
@@ -267,6 +269,102 @@ static class Program
         Projects.Add(paths, a);
         var l = Projects.All(paths);
         Ok(l.Count == 1 && l[0].TrimEnd('\\') == Path.GetFullPath(a), "added again: back");
+    }
+
+    static void Settings()
+    {
+        var vcc = Path.Combine(root, "set-vcc");
+        Directory.CreateDirectory(vcc);
+        var json = "{\"defaultProjectPath\":\"C:\\\\VccProjects\",\"projectBackupPath\":\"C:\\\\VccBackups\"}";
+        File.WriteAllText(Path.Combine(vcc, "settings.json"), json);
+        var paths = new AppPaths { VccFolder = vcc, DataFolder = Path.Combine(root, "set-data") };
+        Ok(Folders.NewProjects(paths) == @"C:\VccProjects" && Folders.Backups(paths) == @"C:\VccBackups", "VCC's folders when unset: " + Folders.NewProjects(paths));
+        Folders.SetNewProjects(paths, Path.Combine(root, "mine"));
+        Folders.SetBackups(paths, Path.Combine(root, "bk-mine"));
+        Ok(Folders.NewProjects(paths) == Path.Combine(root, "mine") && Folders.Backups(paths) == Path.Combine(root, "bk-mine"), "ours once set");
+        Ok(File.ReadAllText(Path.Combine(vcc, "settings.json")) == json, "VCC's settings untouched");
+        var bare = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "set-bare") };
+        Ok(Folders.NewProjects(bare).EndsWith("VRChat Projects"), "Documents when nothing else");
+
+        string v;
+        var notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe");
+        Ok(UnityEditors.AddProblem(paths, notepad, out v) != null, "not Unity.exe refused");
+        var fake = Path.Combine(root, "fake-unity", "Unity.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(fake));
+        File.Copy(notepad, fake);
+        Ok(UnityEditors.AddProblem(paths, fake, out v) != null, "a Unity.exe that is not Unity refused (no Unity version)");
+        // a hand-added line pointing at a non-Unity file is ignored
+        UnityEditors.Add(paths, fake);
+        Ok(!UnityEditors.Added(paths).Any(), "listed but no version: not an editor");
+        UnityEditors.Remove(paths, Path.GetFullPath(fake));
+        Ok(!File.ReadAllText(Path.Combine(paths.DataFolder, "editors.txt")).Contains("fake-unity"), "taken out");
+        var real = UnityEditors.All().FirstOrDefault();
+        if (real != null) Ok(UnityEditors.AddProblem(paths, real.Exe, out v) != null && v == real.Version, "Hub's own editor: already there (" + v + ")");
+    }
+
+    static void Local()
+    {
+        var pkg = Path.Combine(root, "local", "MyTool");
+        Directory.CreateDirectory(Path.Combine(pkg, "Runtime"));
+        Directory.CreateDirectory(Path.Combine(pkg, ".git"));
+        File.WriteAllText(Path.Combine(pkg, "package.json"), "{\"name\":\"com.test.local\",\"version\":\"0.2.0\",\"displayName\":\"My Tool\",\"vpmDependencies\":{}}");
+        File.WriteAllText(Path.Combine(pkg, "Runtime", "Tool.cs"), "public class Tool {}");
+        File.WriteAllText(Path.Combine(pkg, ".git", "config"), "secret remote");
+        var outside = Path.Combine(root, "local", "Outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "away.txt"), "not ours");
+        var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "mklink", "/J", Path.Combine(pkg, "Link"), outside }, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true });
+        mk.WaitForExit();
+        var fakeOfficial = Path.Combine(root, "local", "Fake");
+        Directory.CreateDirectory(fakeOfficial);
+        File.WriteAllText(Path.Combine(fakeOfficial, "package.json"), "{\"name\":\"com.vrchat.base\",\"version\":\"9.9.9\"}");
+
+        var vcc = Path.Combine(root, "local-vcc");
+        Directory.CreateDirectory(vcc);
+        File.WriteAllText(Path.Combine(vcc, "settings.json"), "{\"userPackageFolders\":[" + System.Text.Json.JsonSerializer.Serialize(fakeOfficial) + "]}");
+        var paths = new AppPaths { VccFolder = vcc, DataFolder = Path.Combine(root, "local-data") };
+        Ok(LocalPackages.AddProblem(paths, Path.Combine(root, "local")) != null, "a folder without package.json refused");
+        Ok(LocalPackages.AddProblem(paths, pkg) == null, "a package folder taken");
+        LocalPackages.Add(paths, pkg);
+        Ok(LocalPackages.AddProblem(paths, pkg) != null, "twice refused");
+        var list = LocalPackages.List(paths);
+        Ok(list.Count == 2 && list.Count(e => e.FromVcc) == 1, "ours and VCC's");
+
+        var cat = Catalog.Load(paths);
+        var repo = cat.Repos.Single(r => r.Local);
+        var pv = cat.Versions("com.test.local").Single();
+        Ok(pv.LocalFolder != null && pv.Repo == repo && pv.Title == "My Tool", "in the catalog as a local version");
+        Ok(!cat.Versions("com.vrchat.base").Any() && repo.Problems.Any(p => p.Contains("com.vrchat.base")), "VRChat's name from a folder skipped, and said");
+        Ok(!ListingWatch.Changes(paths, cat).Any(c => c.Repo.Local), "no list-change alerts for folders");
+
+        var path = NewProject();
+        var proj = ProjectState.Load(path);
+        var plan = Planner.ForInstall(cat, proj, "com.test.local");
+        var o = new InstallOptions { Paths = paths };
+        var files = Installer.Prepare(plan, o);
+        var c = files.Single();
+        Ok(c.Error == null && c.Report.IsVpm, "checked: " + c.Error);
+        Ok(c.Report.PackageFindings.Any(f => f.RuleId == "pm.local"), "said it is a folder here");
+        using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(c.Zip)))
+        {
+            var names = z.Entries.Select(e => e.FullName).ToList();
+            Ok(names.Contains("package.json") && names.Contains("Runtime/Tool.cs"), "packed: " + string.Join(", ", names));
+            Ok(!names.Any(n => n.StartsWith(".git") || n.StartsWith("Link")), ".git and links left out");
+        }
+        o.AcceptHigh = true;
+        Installer.Apply(proj, plan, files, o);
+        var after = ProjectState.Load(path);
+        Ok(after.Installed.ContainsKey("com.test.local") && File.Exists(Path.Combine(path, "Packages", "com.test.local", "Runtime", "Tool.cs")), "installed");
+        Ok(Pins.Load(paths).Known("com.test.local", "0.2.0") == null, "no pin for a folder");
+        Ok(File.Exists(Path.Combine(pkg, "Runtime", "Tool.cs")) && File.Exists(Path.Combine(outside, "away.txt")), "the folder itself untouched");
+
+        // changed after the list was read: said, high
+        File.WriteAllText(Path.Combine(pkg, "package.json"), "{\"name\":\"com.test.other\",\"version\":\"0.2.0\"}");
+        var again = Installer.Prepare(Planner.ForInstall(cat, ProjectState.Load(NewProject()), "com.test.local"), new InstallOptions { Paths = paths });
+        Ok(again.Single().Report.PackageFindings.Any(f => f.RuleId == "vcc.fetch.name" && f.Severity == Severity.High), "renamed since: 위험");
+        Directory.Delete(Path.Combine(pkg, "Link"));
+        LocalPackages.Remove(paths, pkg);
+        Ok(LocalPackages.List(paths).Count == 1, "taken out (VCC's stays)");
     }
 
     static void NewProj()

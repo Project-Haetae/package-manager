@@ -19,7 +19,74 @@ namespace HaetaePm
     {
         static readonly Regex VersionRx = new Regex(@"^\d{4,5}\.\d+\.\d+[abfpx]\d+", RegexOptions.CultureInvariant);
 
-        public sealed class Editor { public string Version, Exe; public override string ToString() => Version + " " + Exe; }
+        public sealed class Editor { public string Version, Exe; public bool Added; public override string ToString() => Version + " " + Exe; }
+
+        static string AddedFile(AppPaths p) => Path.Combine(p.DataFolder, "editors.txt");
+
+        /// <summary>Hub's editors and the ones added in this app.</summary>
+        public static List<Editor> All(AppPaths p, string hubSettingsFolder = null)
+        {
+            var l = All(hubSettingsFolder);
+            foreach (var e in Added(p))
+                if (!l.Any(x => string.Equals(x.Exe, e.Exe, StringComparison.OrdinalIgnoreCase))) l.Add(e);
+            return l;
+        }
+
+        /// <summary>Editors added here by hand; their version is read from the file (Unity writes it there), nothing is run.</summary>
+        public static List<Editor> Added(AppPaths p)
+        {
+            var l = new List<Editor>();
+            try
+            {
+                if (!File.Exists(AddedFile(p))) return l;
+                foreach (var line in File.ReadAllLines(AddedFile(p)))
+                {
+                    var exe = line.Trim();
+                    if (exe.Length == 0 || !File.Exists(exe)) continue;
+                    var v = VersionOf(exe);
+                    if (v != null) l.Add(new Editor { Version = v, Exe = Path.GetFullPath(exe), Added = true });
+                }
+            }
+            catch (Exception) { }
+            return l;
+        }
+
+        public static string VersionOf(string exe)
+        {
+            try { var m = VersionRx.Match(FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? ""); return m.Success ? m.Value : null; }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Why this file cannot be added as an editor, or null (then version holds its version).</summary>
+        public static string AddProblem(AppPaths p, string exe, out string version)
+        {
+            version = null;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return L.T("파일을 찾지 못했습니다.");
+            if (!string.Equals(Path.GetFileName(exe), "Unity.exe", StringComparison.OrdinalIgnoreCase)) return L.T("Unity 에디터의 Unity.exe를 고르세요.");
+            if ((new FileInfo(exe).Attributes & FileAttributes.ReparsePoint) != 0) return L.T("링크 파일은 쓰지 않습니다.");
+            version = VersionOf(exe);
+            if (version == null) return L.T("이 파일에서 Unity 버전을 읽지 못했습니다.");
+            var why = SignatureProblem(exe);
+            if (why != null) return why;
+            if (All(p).Any(e => string.Equals(e.Exe, Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase))) return L.T("이미 있는 에디터입니다.");
+            return null;
+        }
+
+        public static void Add(AppPaths p, string exe)
+        {
+            var l = File.Exists(AddedFile(p)) ? File.ReadAllLines(AddedFile(p)).Where(x => x.Trim().Length > 0).ToList() : new List<string>();
+            if (l.Any(x => string.Equals(x.Trim(), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase))) return;
+            l.Add(Path.GetFullPath(exe));
+            Directory.CreateDirectory(p.DataFolder);
+            File.WriteAllLines(AddedFile(p), l);
+        }
+
+        public static void Remove(AppPaths p, string exe)
+        {
+            if (!File.Exists(AddedFile(p))) return;
+            var l = File.ReadAllLines(AddedFile(p)).Where(x => x.Trim().Length > 0 && !string.Equals(x.Trim(), exe, StringComparison.OrdinalIgnoreCase)).ToList();
+            File.WriteAllLines(AddedFile(p), l);
+        }
 
         /// <summary>Every editor found, as (version, Unity.exe). Nothing is run.</summary>
         public static List<Editor> All(string hubSettingsFolder = null)

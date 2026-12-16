@@ -75,6 +75,12 @@ namespace HaetaePm.App
             var pv = c.Step.Package;
             var host = Ui.Host(pv.Zip);
             if (Calm(c)) return Ui.Text(L.T("✓ VRChat 공식 저장소   ·   목록의 해시와 같은 파일   ·   ") + host, "sub", Ui.Good);
+            if (pv.LocalFolder != null)
+            {
+                var t = Ui.Text(L.T("내 컴퓨터의 폴더   ·   ") + pv.LocalFolder, "sub");
+                t.TextTrimming = TextTrimming.PrefixCharacterEllipsis;
+                return t;
+            }
             var from = c.Report.PackageFindings.FirstOrDefault(x => x.RuleId == "vcc.fetch.from");
             bool same = from != null && from.Title == L.T("목록의 해시와 같은 파일") && !c.Report.PackageFindings.Any(x => x.RuleId == "vcc.fetch.sha" || x.RuleId == "pm.pin");
             return Ui.Text((same ? "✓ " : "") + (from?.Title ?? "") + (host.Length > 0 ? "   ·   " + host : ""), "sub", same ? Ui.Good : null);

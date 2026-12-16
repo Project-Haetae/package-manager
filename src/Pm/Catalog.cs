@@ -32,6 +32,8 @@ namespace HaetaePm
         public bool VrchatOfficial;
         /// <summary>Added in this app (repos.tsv), so it can be taken out here; VCC's are VCC's to change.</summary>
         public bool Own;
+        /// <summary>Package folders on this computer, not a listing.</summary>
+        public bool Local;
         public DateTime? ListingTime;
         public readonly List<string> Problems = new List<string>();
         public int Count;
@@ -45,6 +47,8 @@ namespace HaetaePm
         public string Name, DisplayName, Description, Author, Zip, Sha, Unity;
         public SemVer Version;
         public Repository Repo;
+        /// <summary>A package folder on this computer (no zip, no address).</summary>
+        public string LocalFolder;
         /// <summary>vpmDependencies as written: name → range text.</summary>
         public readonly Dictionary<string, string> Deps = new Dictionary<string, string>(StringComparer.Ordinal);
         public readonly List<string> LegacyFolders = new List<string>();
@@ -111,6 +115,21 @@ namespace HaetaePm
                 if (cat.Repos.Any(r => OwnRepos.Same(r.Url, own.Url))) continue;
                 cat.AddListing(null, own.Name, own.Url, false, paths);
                 cat.Repos[cat.Repos.Count - 1].Own = true;
+            }
+            // package folders on this computer
+            var local = LocalPackages.List(paths);
+            if (local.Count > 0)
+            {
+                var repo = new Repository { Name = L.T("내 컴퓨터의 패키지"), Id = LocalPackages.RepoId, Local = true };
+                foreach (var e in local)
+                {
+                    string problem;
+                    var pv = LocalPackages.Read(e.Folder, repo, out problem);
+                    if (pv == null) { Note(repo, problem); continue; }
+                    cat.Add(pv);
+                    repo.Count++;
+                }
+                cat.Repos.Add(repo);
             }
             cat.Finish();
             cat.Origins = Origins.Load(paths);
@@ -228,7 +247,8 @@ namespace HaetaePm
         public readonly List<string> Projects = new List<string>();
         public readonly List<Repo> Repos = new List<Repo>();
         public bool Found;
-        public string DefaultProjectPath;
+        public string DefaultProjectPath, ProjectBackupPath;
+        public readonly List<string> PackageFolders = new List<string>();
 
         public static VccSettings Read(AppPaths paths)
         {
@@ -244,6 +264,9 @@ namespace HaetaePm
                 if (root == null) return s;
                 s.Found = true;
                 if (root["defaultProjectPath"] is JsonValue dp && dp.TryGetValue(out string dps) && !string.IsNullOrWhiteSpace(dps)) s.DefaultProjectPath = dps;
+                if (root["projectBackupPath"] is JsonValue bp && bp.TryGetValue(out string bps) && !string.IsNullOrWhiteSpace(bps)) s.ProjectBackupPath = bps;
+                if (root["userPackageFolders"] is JsonArray upf)
+                    foreach (var f in upf) if (f is JsonValue fv && fv.TryGetValue(out string fs) && !string.IsNullOrWhiteSpace(fs)) s.PackageFolders.Add(fs);
                 if (root["userProjects"] is JsonArray projects)
                     foreach (var p in projects) if (p is JsonValue v && v.TryGetValue(out string path) && !string.IsNullOrWhiteSpace(path)) s.Projects.Add(path);
                 var reposDir = Path.GetFullPath(Path.Combine(paths.VccFolder, "Repos"));

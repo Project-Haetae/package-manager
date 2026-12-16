@@ -76,6 +76,21 @@ namespace HaetaePm
                 list.Add(c);
                 try
                 {
+                    if (pv.LocalFolder != null)
+                    {
+                        // a folder on this computer: packed in memory and checked like a download
+                        progress(pv.Title + " " + pv.Version + L.T(" 폴더를 읽어서 검사하는 중…"));
+                        c.Zip = LocalPackages.Zip(pv.LocalFolder, o.Cancel);
+                        c.Sha = VpmFetch.Sha256Hex(c.Zip);
+                        c.Report = Scanner.ScanZipBytes(c.Zip, pv.Name + " " + pv.Version);
+                        if (c.Report.IsVpm && c.Report.VpmName != pv.Name)
+                            c.Report.PackageFindings.Insert(0, new Finding { RuleId = "vcc.fetch.name", Severity = Severity.High, Category = Category.Other,
+                                Title = L.T("폴더의 package.json 이름이 바뀌었습니다"), Detail = L.T("목록을 읽은 뒤에 폴더가 바뀌었습니다. 목록을 새로 고친 뒤 다시 하세요.") });
+                        c.Report.PackageFindings.Insert(0, new Finding { RuleId = "pm.local", Severity = Severity.Info, Category = Category.Other,
+                            Title = L.T("내 컴퓨터의 폴더"), Detail = L.T("이 컴퓨터의 폴더를 메모리에서 묶어서 검사했습니다.\n") + pv.LocalFolder });
+                        if (!c.Report.IsVpm) c.Error = L.T("VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).");
+                        continue;
+                    }
                     progress(pv.Title + " " + pv.Version + L.T(" 받아서 검사하는 중…"));
                     var got = o.Fetch != null ? o.Fetch(pv) : VpmFetch.Get(pv.ForFetch(), new FetchOptions { VccFolder = o.Paths.VccFolder }, progress);
                     o.Cancel.ThrowIfCancellationRequested();
@@ -141,7 +156,8 @@ namespace HaetaePm
                 tx.SaveManifest(m);
                 tx.Commit();
                 var pins = Pins.Load(o.Paths);
-                foreach (var f in files) pins.Record(f.Step.Package.Name, f.Step.Package.Version.ToString(), f.Sha);
+                // a folder on this computer changes while its author works on it: no pin for it
+                foreach (var f in files) if (f.Step.Package.LocalFolder == null) pins.Record(f.Step.Package.Name, f.Step.Package.Version.ToString(), f.Sha);
                 var origins = Origins.Load(o.Paths);
                 foreach (var f in files) origins.Record(f.Step.Package.Name, f.Step.Package.Repo);
             }
