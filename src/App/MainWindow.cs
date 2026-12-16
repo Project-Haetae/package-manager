@@ -140,6 +140,47 @@ namespace HaetaePm.App
             keep ??= current?.Path;
             current = projects.FirstOrDefault(x => string.Equals(x.Path, keep, StringComparison.OrdinalIgnoreCase)) ?? projects.FirstOrDefault();
             RenderAll();
+            await Watch();
+        }
+
+        /// <summary>A repository's list changed in a way worth a look since it was last seen (new versions alone pass quietly).</summary>
+        async Task Watch()
+        {
+            if (busy || overlay.Asking) return;
+            List<RepoChange> changes;
+            try { changes = await Task.Run(() => ListingWatch.Changes(paths, cat)); } catch (Exception) { return; }
+            if (changes.Count == 0 || busy || overlay.Asking) return;
+            string Few(List<string> l) => string.Join(", ", l.Take(8)) + (l.Count > 8 ? L.T(" 외 ") + (l.Count - 8) + L.T("개") : "");
+
+            var panel = new StackPanel { Spacing = 6 };
+            panel.Children.Add(Ui.Text(L.T("저장소 목록이 바뀌었습니다"), "head"));
+            panel.Children.Add(Ui.Text(L.T("마지막으로 확인한 뒤 바뀐 것 중 살펴볼 만한 것입니다. 새 버전이 올라온 것만으로는 알리지 않습니다."), "sub", wrap: true));
+            foreach (var c in changes)
+            {
+                var box = new StackPanel { Spacing = 3, Margin = new Thickness(0, 8, 0, 0) };
+                box.Children.Add(Ui.Text(c.Repo.ToString(), bold: true));
+                if (c.Rewritten.Count > 0)
+                {
+                    box.Children.Add(Ui.Text(L.T("같은 버전인데 파일, 주소 또는 의존성이 바뀌었습니다: ") + Few(c.Rewritten), fg: Ui.SevBrush(Severity.High), wrap: true));
+                    box.Children.Add(Ui.Text(L.T("배포한 쪽이 이미 낸 버전을 고쳐 다시 올렸거나, 저장소나 그 주소가 남의 손에 넘어갔을 수 있습니다. 전에 설치한 버전이 다른 파일로 오면 설치할 때 위험으로 표시합니다."), "faint", wrap: true));
+                }
+                if (c.SameName.Count > 0)
+                {
+                    box.Children.Add(Ui.Text(L.T("다른 저장소에 이미 있는 이름이 새로 올라왔습니다: ") + Few(c.SameName), fg: Ui.Warn, wrap: true));
+                    box.Children.Add(Ui.Text(L.T("이미 설치한 패키지는 처음 받은 저장소에서 계속 받습니다."), "faint", wrap: true));
+                }
+                if (c.Gone.Count > 0) box.Children.Add(Ui.Text(L.T("목록에서 빠진 버전: ") + Few(c.Gone), "sub", wrap: true));
+                panel.Children.Add(box);
+            }
+            panel.Children.Add(Ui.Text(L.T("닫으면 다음에 앱을 열 때 다시 알립니다."), "faint", wrap: true));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+            var later = Ui.Button(L.T("닫기"), "ghost");
+            var ok = Ui.Button(L.T("확인했습니다"), "primary");
+            later.Click += (_, _) => overlay.Close(0);
+            ok.Click += (_, _) => overlay.Close(1);
+            row.Children.Add(later);
+            row.Children.Add(ok);
+            if (await overlay.Show(panel, 680, row) == 1) ListingWatch.Accept(paths, cat, changes.Select(c => c.Repo));
         }
 
         /// <summary>Installed packages with a newer stable version that this project's Unity allows.</summary>
@@ -732,6 +773,7 @@ namespace HaetaePm.App
                 }
                 if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
+                o.AcceptMoved = answer == 2;
                 if (summary != null) o.Summary = summary + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + f.Step.Package.Version));
                 overlay.Progress(L.T("설치하는 중"), L.T("실패하면 프로젝트를 설치 전 상태로 되돌립니다."));
                 var fresh = ProjectState.Load(p.Path);

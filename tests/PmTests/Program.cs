@@ -44,6 +44,8 @@ static class Program
             Run("every string of the app has Japanese", Japanese);
             Run("stop while fetching: nothing kept, nothing written", Stop);
         Run("missing packages: exactly the locked versions", Missing);
+        Run("a package keeps to its first repository", Origin);
+        Run("repository list changes worth a look", Watch);
         }
         finally
         {
@@ -117,6 +119,83 @@ static class Program
         var path3 = NewProject(installed: ("com.test.c", "1.0.0", "{\"com.test.b\":\">=1.1.0\"}"));
         var m3 = Planner.Missing(ProjectState.Load(path3));
         Ok(m3.Count == 1 && m3.ContainsKey("com.test.b") && m3["com.test.b"] == null, "c's dependency b, newest that fits");
+    }
+    static Catalog Two(Fake a, Fake b, Origins o = null)
+    {
+        var c = new Catalog();
+        if (a != null) c.AddListingText(a.Listing("repo.a"), "Repo A", "https://a.invalid/index.json", false);
+        if (b != null) c.AddListingText(b.Listing("repo.b"), "Repo B", "https://b.invalid/index.json", false);
+        c.Finish();
+        c.Origins = o;
+        return c;
+    }
+
+    static void Origin()
+    {
+        var a = new Fake(); a.Add("com.test.x", "1.0.0", Pkg("com.test.x", "1.0.0"));
+        var b = new Fake(); b.Add("com.test.x", "2.0.0", Pkg("com.test.x", "2.0.0"));
+        var both = new Fake(); both.Zips["com.test.x@1.0.0"] = a.Zips["com.test.x@1.0.0"]; both.Zips["com.test.x@2.0.0"] = b.Zips["com.test.x@2.0.0"];
+        var path = NewProject();
+        var o = Opts(both);
+        var origins = Origins.Load(o.Paths);
+
+        // first install with only A known: A becomes the origin
+        var catA = Two(a, null, origins);
+        var p1 = Planner.ForInstall(catA, ProjectState.Load(path), "com.test.x");
+        Installer.Apply(ProjectState.Load(path), p1, Installer.Prepare(p1, o), o);
+        string key, name;
+        Ok(Origins.Load(o.Paths).TryGet("com.test.x", out key, out name) && key == "https://a.invalid/index.json", "A recorded: " + key);
+
+        // B later offers a newer x under the same name: updates still come from A
+        var catAB = Two(a, b, Origins.Load(o.Paths));
+        var p2 = Planner.ForInstall(catAB, ProjectState.Load(path), "com.test.x");
+        Ok(p2.Ok && p2.Steps[0].Package.Version.ToString() == "1.0.0" && p2.Moved.Count == 0, "B's 2.0.0 is not taken: " + string.Join(", ", p2.Steps.Select(x => x.Package + " from " + x.Package.Repo)));
+        var p2b = Planner.ForInstall(catAB, ProjectState.Load(path), "com.test.x", SemVer.Parse("2.0.0"));
+        Ok(!p2b.Ok, "asking for B's version by number doesn't switch either");
+
+        // A no longer has it: B's is offered, but only with the user's say
+        var catB = Two(null, b, Origins.Load(o.Paths));
+        var p3 = Planner.ForInstall(catB, ProjectState.Load(path), "com.test.x");
+        Ok(p3.Ok && p3.Moved.Count == 1 && p3.Moved[0].Contains("Repo A") && p3.Moved[0].Contains("Repo B"), "the move is named: " + string.Join("; ", p3.Moved));
+        var files = Installer.Prepare(p3, o);
+        bool refused = false;
+        try { Installer.Apply(ProjectState.Load(path), p3, files, o); } catch (InvalidOperationException) { refused = true; }
+        Ok(refused, "not installed without AcceptMoved");
+        o.AcceptMoved = true;
+        Installer.Apply(ProjectState.Load(path), p3, files, o);
+        Ok(Origins.Load(o.Paths).TryGet("com.test.x", out key, out name) && key == "https://b.invalid/index.json", "after the accepted move B is the origin");
+    }
+
+    static void Watch()
+    {
+        var paths = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "watch") };
+        Catalog One(Fake f) { var c = new Catalog(); c.AddListingText(f.Listing("repo.a"), "Repo A", "https://a.invalid/index.json", false); c.Finish(); return c; }
+        var zip = Pkg("com.test.x", "1.0.0"); var zip11 = Pkg("com.test.x", "1.1.0");
+        var f1 = new Fake(); f1.Add("com.test.x", "1.0.0", zip);
+        Ok(ListingWatch.Changes(paths, One(f1)).Count == 0, "first sight: recorded, nothing to say");
+
+        var f2 = new Fake(); f2.Add("com.test.x", "1.0.0", zip); f2.Add("com.test.x", "1.1.0", zip11);
+        Ok(ListingWatch.Changes(paths, One(f2)).Count == 0, "a new version passes quietly");
+
+        var f3 = new Fake(); f3.Add("com.test.x", "1.0.0", zip, shaOverride: new string('0', 64)); f3.Add("com.test.x", "1.1.0", zip11);
+        var ch = ListingWatch.Changes(paths, One(f3));
+        Ok(ch.Count == 1 && ch[0].Rewritten.Count == 1 && ch[0].Rewritten[0].Contains("1.0.0"), "a replaced 1.0.0 is named: " + string.Join(", ", ch.SelectMany(x => x.Rewritten)));
+        Ok(ListingWatch.Changes(paths, One(f3)).Count == 1, "and stays until looked at");
+        ListingWatch.Accept(paths, One(f3), One(f3).Repos);
+        Ok(ListingWatch.Changes(paths, One(f3)).Count == 0, "accepted");
+
+                var f4 = new Fake(); f4.Add("com.test.x", "1.1.0", zip11);
+        var gone = ListingWatch.Changes(paths, One(f4));
+        Ok(gone.Count == 1 && gone[0].Gone.Count == 1, "a version taken away is named");
+
+        // B starts offering a name A already has
+        var pathsB = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "watch2") };
+        var a = new Fake(); a.Add("com.test.y", "1.0.0", Pkg("com.test.y", "1.0.0"));
+        var b1 = new Fake(); b1.Add("com.test.z", "1.0.0", Pkg("com.test.z", "1.0.0"));
+        ListingWatch.Changes(pathsB, Two(a, b1));
+        var b2 = new Fake(); b2.Add("com.test.z", "1.0.0", Pkg("com.test.z", "1.0.0")); b2.Add("com.test.y", "9.0.0", Pkg("com.test.y", "9.0.0"));
+        var same = ListingWatch.Changes(pathsB, Two(a, b2));
+        Ok(same.Count == 1 && same[0].Repo.Name == "Repo B" && same[0].SameName.Count == 1 && same[0].SameName[0].Contains("Repo A"), "the shared name is named");
     }
     static void Stop()
     {

@@ -21,6 +21,8 @@ namespace HaetaePm
         public readonly List<PlanStep> Steps = new List<PlanStep>();
         public readonly List<string> Errors = new List<string>();
         public readonly List<string> Notes = new List<string>();
+        /// <summary>Packages that would come from another repository than the one they were first installed from.</summary>
+        public readonly List<string> Moved = new List<string>();
         public bool Ok => Errors.Count == 0 && (Remove || Steps.Count > 0);
     }
 
@@ -48,7 +50,7 @@ namespace HaetaePm
                 SemVer exact;
                 if (targets.TryGetValue(n, out exact) && exact != null)
                 {
-                    pick = cat.Find(n, exact);
+                    pick = cat.Candidates(n).FirstOrDefault(v => v.Version.Equals(exact));
                     if (pick == null) { plan.Errors.Add(n + " " + exact + L.T(" 버전을 저장소에서 찾지 못했습니다.")); continue; }
                     var broken = ranges.Where(r => !r.Range.Satisfies(exact)).ToList();
                     if (broken.Count > 0) { plan.Errors.Add(n + " " + exact + L.T("은(는) ") + string.Join(", ", broken.Select(b => b.From + L.T("의 요구(") + b.Range + ")")) + L.T("와 맞지 않습니다.")); continue; }
@@ -59,7 +61,7 @@ namespace HaetaePm
                     if (!targets.ContainsKey(n) && !chosen.ContainsKey(n) && proj.Installed.TryGetValue(n, out have) && have.Version != null && !have.MissingFolder
                         && ranges.All(r => r.Range.Satisfies(have.Version)))
                         continue;   // what is installed already fits
-                    var versions = cat.Versions(n);
+                    var versions = cat.Candidates(n);
                     if (versions.Count == 0)
                     {
                         if (failed.Add(n)) plan.Errors.Add(n + L.T("을(를) 제공하는 저장소가 없습니다") + (why.ContainsKey(n) ? " (" + why[n] + ")" : "") + ".");
@@ -114,6 +116,9 @@ namespace HaetaePm
 
             foreach (var s in plan.Steps)
             {
+                string okey, oname;
+                if (cat.Origins != null && cat.Origins.TryGet(s.Package.Name, out okey, out oname) && s.Package.Repo?.Key != okey)
+                    plan.Moved.Add(s.Package.Title + L.T("은(는) 전에 '") + oname + L.T("' 저장소에서 받았는데, 이번에는 '") + s.Package.Repo + L.T("' 저장소의 것입니다. 전의 저장소에서는 더 이상 받을 수 없습니다."));
                 List<Repository> shared;
                 if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
                     plan.Notes.Add(s.Package.Name + L.T("은(는) 여러 저장소(") + string.Join(", ", shared) + L.T(")가 제공합니다. ") + s.Package.Repo + L.T("의 것을 설치합니다."));

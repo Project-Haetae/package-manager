@@ -34,6 +34,8 @@ namespace HaetaePm
         public readonly List<string> Problems = new List<string>();
         public int Count;
         public override string ToString() => Name ?? Url ?? Id ?? "?";
+        /// <summary>What names this repository in our records: its address, else its id or name.</summary>
+        public string Key => !string.IsNullOrWhiteSpace(Url) ? Url.Trim() : !string.IsNullOrWhiteSpace(Id) ? "id:" + Id : !string.IsNullOrWhiteSpace(Name) ? "name:" + Name : null;
     }
 
     public sealed class PackageVersion
@@ -71,6 +73,22 @@ namespace HaetaePm
 
         public PackageVersion Find(string name, SemVer v) => Versions(name).FirstOrDefault(p => p.Version.Equals(v));
 
+        /// <summary>Where each installed package first came from; null: no such records (tests).</summary>
+        public Origins Origins;
+
+        /// <summary>
+        /// The versions an install may take: only those of the repository the package first came from, while that
+        /// repository still offers it; when it no longer does, all of them (and the plan asks the user about the move).
+        /// </summary>
+        public IReadOnlyList<PackageVersion> Candidates(string name)
+        {
+            var all = Versions(name);
+            string key, repoName;
+            if (Origins == null || !Origins.TryGet(name, out key, out repoName)) return all;
+            var mine = all.Where(v => v.Repo?.Key == key).ToList();
+            return mine.Count > 0 ? mine : all;
+        }
+
         public PackageVersion Latest(string name, bool prerelease = false) => Versions(name).FirstOrDefault(p => prerelease || !p.Version.IsPrerelease);
 
         public static Catalog Load(AppPaths paths)
@@ -86,6 +104,7 @@ namespace HaetaePm
             foreach (var user in VccSettings.Read(paths).Repos)
                 cat.AddListing(user.LocalPath, user.Name, user.Url, false, paths);
             cat.Finish();
+            cat.Origins = Origins.Load(paths);
             return cat;
         }
 

@@ -172,9 +172,11 @@ namespace HaetaePm.App
             var panel = new StackPanel { Spacing = 6 };
 
             // 위험 that is only VRChat's own SDK (listing hash checked): the chip keeps its grade, the rest of the card stays calm
-            bool onlyOfficial = !anyError && !consent && worst >= Severity.High;
-            var color = anyError ? Ui.SevBrush(Severity.High) : onlyOfficial ? Ui.Ink : worst >= Severity.Medium ? Ui.SevBrush(worst) : Ui.Good;
+            bool moved = plan.Moved.Count > 0;
+            bool onlyOfficial = !anyError && !consent && !moved && worst >= Severity.High;
+            var color = anyError ? Ui.SevBrush(Severity.High) : moved ? Ui.Warn : onlyOfficial ? Ui.Ink : worst >= Severity.Medium ? Ui.SevBrush(worst) : Ui.Good;
             panel.Children.Add(Ui.Text(anyError ? L.T("받거나 검사하지 못한 패키지가 있어 설치할 수 없습니다.")
+                : moved ? L.T("패키지를 받는 저장소가 바뀌었습니다. 확인한 뒤에만 설치할 수 있습니다.")
                 : consent ? L.T("위험 표시가 있습니다. 확인한 뒤에만 설치할 수 있습니다.")
                 : onlyOfficial ? L.T("VRChat 공식 SDK입니다. 위험 등급 기능은 SDK가 원래 쓰는 것입니다.")
                 : worst == Severity.Medium ? L.T("확인이 필요한 패키지가 있습니다.")
@@ -191,15 +193,21 @@ namespace HaetaePm.App
                 rows.Children.Add(Row(files[i], canLeave && files[i].Step.Direct ? () => ov.Close(100 + at) : null));
             }
             panel.Children.Add(list);
+            foreach (var m in plan.Moved) panel.Children.Add(Ui.Text("· " + m, fg: Ui.Warn, wrap: true));
             foreach (var n in plan.Notes) panel.Children.Add(Ui.Text("· " + n, "faint", wrap: true));
 
             // the box and the buttons stay in sight however long the details get
             var footer = new DockPanel();
             CheckBox accept = null;
-            if (!anyError && consent)
+            if (!anyError && (consent || moved))
             {
-                panel.Children.Add(Ui.Text(L.T("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요."), "sub", wrap: true));
-                accept = new CheckBox { Content = L.T("위험 표시를 확인했고, 그래도 설치합니다"), VerticalAlignment = VerticalAlignment.Center };
+                if (moved) panel.Children.Add(Ui.Text(L.T("저장소 주인이 패키지를 옮긴 것인지, 다른 저장소가 같은 이름을 쓰는 것인지 배포처의 공식 페이지에서 확인하세요."), "sub", wrap: true));
+                if (consent) panel.Children.Add(Ui.Text(L.T("판단하기 어렵다면 '자세히 보기'에서 어떤 파일이 무엇을 하는지 코드와 함께 확인하고, 배포처가 공식 페이지인지도 확인하세요."), "sub", wrap: true));
+                accept = new CheckBox
+                {
+                    Content = consent && moved ? L.T("위험 표시와 바뀐 저장소를 확인했고, 그래도 설치합니다") : moved ? L.T("바뀐 저장소를 확인했고, 그래도 설치합니다") : L.T("위험 표시를 확인했고, 그래도 설치합니다"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
             }
 
             var row = Buttons();

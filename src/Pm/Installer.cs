@@ -41,6 +41,8 @@ namespace HaetaePm
         public Action<string> Progress;
         /// <summary>The user saw the 위험 results and chose to install anyway.</summary>
         public bool AcceptHigh;
+        /// <summary>The user saw that a package would come from another repository than before, and went on.</summary>
+        public bool AcceptMoved;
         /// <summary>Tests only: fail after this many packages were placed, to exercise the rollback.</summary>
         public int FailAfterPlacing = -1;
         /// <summary>What the backup calls this change (the app knows the display names); null: built from the package.</summary>
@@ -97,6 +99,7 @@ namespace HaetaePm
             if (!plan.Ok) throw new InvalidOperationException(string.Join("\n", plan.Errors));
             if (files.Any(f => f.Error != null)) throw new InvalidOperationException(L.T("받거나 검사하지 못한 패키지가 있습니다."));
             if (files.Any(f => f.NeedsConsent) && !o.AcceptHigh) throw new InvalidOperationException(L.T("위험 표시가 있는 패키지는 확인한 뒤에만 설치합니다."));
+            if (plan.Moved.Count > 0 && !o.AcceptMoved) throw new InvalidOperationException(L.T("받는 저장소가 바뀐 패키지는 확인한 뒤에만 설치합니다."));
             if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
 
             var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("설치: ") + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + (f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + " → " : "") + f.Step.Package.Version)) };
@@ -135,6 +138,8 @@ namespace HaetaePm
                 tx.Commit();
                 var pins = Pins.Load(o.Paths);
                 foreach (var f in files) pins.Record(f.Step.Package.Name, f.Step.Package.Version.ToString(), f.Sha);
+                var origins = Origins.Load(o.Paths);
+                foreach (var f in files) origins.Record(f.Step.Package.Name, f.Step.Package.Repo);
             }
             catch
             {
