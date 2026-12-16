@@ -1,0 +1,3 @@
+[submodule "external/haetae"]
+	path = external/haetae
+	url = https://github.com/Project-Haetae/core.git

@@ -2,7 +2,7 @@
 
 **한국어** | [日本語](README.ja.md)
 
-VRChat 프로젝트의 VPM 패키지를 설치하고 업데이트하는 Windows 앱입니다. VCC와 같은 저장소와 프로젝트를 쓰지만, 패키지를 프로젝트에 넣기 전에 [Project Haetae](external/haetae)의 검사기로 먼저 검사합니다.
+VRChat 프로젝트의 VPM 패키지를 설치하고 업데이트하는 Windows 앱입니다. VCC와 같은 저장소와 프로젝트를 쓰지만, 패키지를 프로젝트에 넣기 전에 [Project Haetae](https://github.com/Project-Haetae/core)의 검사기로 먼저 검사합니다.
 
 > **실험 기능입니다.** 중요한 프로젝트는 백업한 뒤에 쓰세요. VRChat 또는 Unity와 관계없는 비공식 도구입니다.
 
@@ -29,7 +29,7 @@ VRChat 프로젝트의 VPM 패키지를 설치하고 업데이트하는 Windows 
 .NET 9 SDK가 필요합니다. 검사기(Haetae Core)는 서브모듈 `external/haetae`에서 가져옵니다.
 
 ```powershell
-git clone --recursive <이 저장소 주소>
+git clone --recursive https://github.com/Project-Haetae/package-manager.git
 dotnet build src/App -c Release -o out/app
 ```
 이미 clone했다면 `git submodule update --init`을 먼저 실행하세요.
