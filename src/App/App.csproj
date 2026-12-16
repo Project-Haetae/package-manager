@@ -11,6 +11,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- drawn by docs/make-icon.ps1 from the Haetae figure -->
     <ApplicationIcon>Assets\haetae.ico</ApplicationIcon>
+    <!-- the release workflow passes the tag's version (/p:Version=); a local build says what it is -->
+    <Version>0.1.0-dev</Version>
+    <Product>Haetae Package Manager</Product>
+    <Company>Project Haetae</Company>
+    <Copyright>Copyright (c) 2026 Project Haetae contributors. MIT License.</Copyright>
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\haetae.ico" />

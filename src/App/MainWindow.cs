@@ -1220,6 +1220,9 @@ namespace HaetaePm.App
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             head.Children.Add(Ui.Logo(28, Ui.Ink, 6));
             head.Children.Add(Ui.Text(L.T("Haetae 패키지 매니저"), "head"));
+            var ver = typeof(MainWindow).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion?.Split('+')[0];
+            if (!string.IsNullOrEmpty(ver)) { var v = Ui.Text("v" + ver, "faint"); v.VerticalAlignment = VerticalAlignment.Bottom; head.Children.Add(v); }
             panel.Children.Add(head);
             panel.Children.Add(Ui.Text(L.T("실험 기능입니다. VCC처럼 VPM 패키지를 설치하고 업데이트하지만, 설치하기 전에 Haetae로 먼저 검사합니다."), fg: Ui.Ink, wrap: true));
             foreach (var line in new[]
