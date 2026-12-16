@@ -49,6 +49,8 @@ static class Program
         Run("origins of packages VCC installed", Infer);
         Run("Unity editor: exact version, signed by Unity", Editors);
         Run("repositories added in the app", Repos);
+        Run("project list: take out, bring back", ProjectList);
+        Run("project backup: no Library, no links", Backup);
         }
         finally
         {
@@ -243,6 +245,82 @@ static class Program
         var real = UnityEditors.All().FirstOrDefault();
         if (real != null) Ok(UnityEditors.SignatureProblem(real.Exe) == null, "this PC's " + real.Version + " passes: " + UnityEditors.SignatureProblem(real.Exe));
     }
+    static void ProjectList()
+    {
+        var vcc = Path.Combine(root, "plist-vcc");
+        Directory.CreateDirectory(vcc);
+        var a = Path.Combine(root, "plist", "A");
+        var b = Path.Combine(root, "plist", "B");
+        var settings = Path.Combine(vcc, "settings.json");
+        var json = "{\"userProjects\":[" + System.Text.Json.JsonSerializer.Serialize(a) + "]}";
+        File.WriteAllText(settings, json);
+        var paths = new AppPaths { VccFolder = vcc, DataFolder = Path.Combine(root, "plist-data") };
+        Projects.Add(paths, b);
+        Ok(Projects.All(paths).Count == 2, "VCC's and ours");
+
+        Projects.Hide(paths, a + "\\");
+        Projects.Hide(paths, b);
+        Ok(Projects.All(paths).Count == 0, "both taken out: " + string.Join(", ", Projects.All(paths)));
+        Ok(File.ReadAllText(settings) == json, "VCC's settings untouched");
+
+        Projects.Add(paths, a);
+        var l = Projects.All(paths);
+        Ok(l.Count == 1 && l[0].TrimEnd('\\') == Path.GetFullPath(a), "added again: back");
+    }
+
+    static void Backup()
+    {
+        var proj = Path.Combine(root, "bk", "MyProject");
+        Directory.CreateDirectory(Path.Combine(proj, "Assets", "Sub"));
+        Directory.CreateDirectory(Path.Combine(proj, "Library", "x"));
+        Directory.CreateDirectory(Path.Combine(proj, "Temp"));
+        Directory.CreateDirectory(Path.Combine(proj, "Packages"));
+        Directory.CreateDirectory(Path.Combine(proj, "ProjectSettings", "Empty"));
+        File.WriteAllText(Path.Combine(proj, "Assets", "Sub", "a.txt"), "hello");
+        File.WriteAllText(Path.Combine(proj, "Packages", "manifest.json"), "{}");
+        File.WriteAllText(Path.Combine(proj, "Library", "x", "big.bin"), "cache");
+        File.WriteAllText(Path.Combine(proj, "Temp", "t.txt"), "tmp");
+        // a junction pointing outside the project
+        var outside = Path.Combine(root, "bk", "Outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secret.txt"), "not ours");
+        var link = Path.Combine(proj, "Assets", "Link");
+        var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "mklink", "/J", link, outside }, UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true });
+        mk.WaitForExit();
+        Ok(Directory.Exists(Path.Combine(link)), "junction made");
+
+        Ok(ProjectBackup.TargetProblem(proj, Path.Combine(proj, "b.zip")) != null, "inside the project refused");
+        Ok(ProjectBackup.TargetProblem(proj, Path.Combine(proj + "2", "b.zip")) == null, "a sibling with a longer name is fine");
+
+        var zip = Path.Combine(root, "bk", "out", "MyProject.zip");
+        long last = -1, all = 0;
+        var r = ProjectBackup.Make(proj, zip, (d, n) => { last = d; all = n; });
+        using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+        {
+            var names = z.Entries.Select(e => e.FullName).ToList();
+            Ok(names.Contains("MyProject/Assets/Sub/a.txt") && names.Contains("MyProject/Packages/manifest.json"), "project files in: " + string.Join(", ", names));
+            Ok(!names.Any(n => n.Contains("/Library/") || n.Contains("/Temp/")), "Library and Temp left out");
+            Ok(!names.Any(n => n.Contains("secret")), "the junction not followed");
+            Ok(names.Contains("MyProject/ProjectSettings/Empty/"), "empty folder kept");
+            Ok(names.Count == 3 && r.Files == 2 && r.Links == 1, "counts: " + names.Count + " " + r.Files + " " + r.Links);
+        }
+        Ok(last == all && all == 7, "progress reaches the end: " + last + "/" + all);
+        Ok(Directory.GetFiles(Path.GetDirectoryName(zip)).Length == 1, "no part file left");
+        Ok(File.Exists(Path.Combine(outside, "secret.txt")), "outside untouched");
+
+        // stopped: nothing at the target, no part file
+        var zip2 = Path.Combine(root, "bk", "out2", "Stopped.zip");
+        using (var stop = new System.Threading.CancellationTokenSource())
+        {
+            stop.Cancel();
+            bool threw = false;
+            try { ProjectBackup.Make(proj, zip2, null, stop.Token); } catch (OperationCanceledException) { threw = true; }
+            Ok(threw, "stop throws");
+        }
+        Ok(!Directory.Exists(Path.GetDirectoryName(zip2)) || Directory.GetFiles(Path.GetDirectoryName(zip2)).Length == 0, "stopped: nothing left");
+        Directory.Delete(link);
+    }
+
     static void Repos()
     {
         Uri u;

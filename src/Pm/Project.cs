@@ -128,13 +128,36 @@ namespace HaetaePm
         {
             var list = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var hidden = new HashSet<string>(Lines(HiddenFile(paths)).Select(Key), StringComparer.OrdinalIgnoreCase);
             foreach (var p in VccSettings.Read(paths).Projects.Concat(Added(paths)))
             {
                 string full;
                 try { full = Path.GetFullPath(p); } catch (Exception) { continue; }
+                if (hidden.Contains(Key(full))) continue;
                 if (seen.Add(full.TrimEnd('\\', '/'))) list.Add(full);
             }
             return list;
+        }
+
+        /// <summary>VCC's projects taken out of the list here (VCC's own list is never written).</summary>
+        static string HiddenFile(AppPaths paths) => Path.Combine(paths.DataFolder, "hidden-projects.txt");
+
+        static string Key(string p) { try { return Path.GetFullPath(p).TrimEnd('\\', '/'); } catch (Exception) { return p.TrimEnd('\\', '/'); } }
+
+        static List<string> Lines(string file)
+        {
+            try { return File.Exists(file) ? File.ReadAllLines(file).Where(l => l.Trim().Length > 0).ToList() : new List<string>(); }
+            catch (Exception) { return new List<string>(); }
+        }
+
+        /// <summary>Out of this app's list only; the folder stays as it is.</summary>
+        public static void Hide(AppPaths paths, string folder)
+        {
+            Remove(paths, folder);
+            var h = Lines(HiddenFile(paths));
+            if (!h.Any(x => string.Equals(Key(x), Key(folder), StringComparison.OrdinalIgnoreCase))) h.Add(folder);
+            Directory.CreateDirectory(paths.DataFolder);
+            File.WriteAllLines(HiddenFile(paths), h);
         }
 
         public static List<string> Added(AppPaths paths)
@@ -146,6 +169,13 @@ namespace HaetaePm
         public static void Add(AppPaths paths, string folder)
         {
             var l = Added(paths);
+            // adding a project taken out before brings it back
+            var h = Lines(HiddenFile(paths));
+            if (h.RemoveAll(x => string.Equals(Key(x), Key(folder), StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                Directory.CreateDirectory(paths.DataFolder);
+                File.WriteAllLines(HiddenFile(paths), h);
+            }
             if (l.Any(x => string.Equals(x.TrimEnd('\\', '/'), folder.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))) return;
             l.Add(folder);
             Directory.CreateDirectory(paths.DataFolder);

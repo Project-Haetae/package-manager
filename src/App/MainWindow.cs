@@ -349,7 +349,15 @@ namespace HaetaePm.App
                 var openFolder = Ui.Button(L.T("폴더 열기"), "link");
                 openFolder.Click += (_, _) => OpenFolder(p.Path);
                 pathRow.Children.Add(openFolder);
+                var backup = Ui.Button(L.T("백업 만들기"), "link");
+                backup.IsEnabled = !busy;
+                backup.Click += async (_, _) => await BackupProject(p);
+                pathRow.Children.Add(backup);
             }
+            var hide = Ui.Button(L.T("목록에서 빼기"), "link");
+            hide.IsEnabled = !busy;
+            hide.Click += async (_, _) => await HideProject(p);
+            pathRow.Children.Add(hide);
             head.Children.Add(pathRow);
 
             var warn = p.Problem ?? (open ? L.T("Unity에서 이 프로젝트가 열려 있습니다. 패키지를 설치하거나 지우려면 먼저 Unity에서 프로젝트를 닫으세요.") : null);
@@ -1236,6 +1244,68 @@ namespace HaetaePm.App
                 busy = false;
                 await LoadAll(current?.Path);
             }
+        }
+
+        async Task HideProject(ProjectState p)
+        {
+            if (busy || overlay.Asking) return;
+            if (!await Dialogs.Confirm(overlay, p.Name + L.T("을(를) 목록에서 뺄까요?"),
+                    L.T("이 앱의 목록에서만 뺍니다. 프로젝트 폴더와 VCC의 목록은 그대로입니다. '프로젝트 추가'로 다시 넣을 수 있습니다."), L.T("빼기")))
+                return;
+            Projects.Hide(paths, p.Path);
+            Toast(L.T("목록에서 뺐습니다: ") + p.Name);
+            current = null;
+            expanded = null;
+            await LoadAll(null);
+        }
+
+        async Task BackupProject(ProjectState p)
+        {
+            if (busy || overlay.Asking) return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = L.T("백업 파일 저장"),
+                SuggestedFileName = p.Name + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".zip",
+                DefaultExtension = "zip",
+                ShowOverwritePrompt = true,
+                FileTypeChoices = new[] { new FilePickerFileType("zip") { Patterns = new[] { "*.zip" } } },
+            });
+            var zip = file?.TryGetLocalPath();
+            if (string.IsNullOrEmpty(zip)) return;
+            var problem = ProjectBackup.TargetProblem(p.Path, zip);
+            if (problem != null) { await Dialogs.Message(overlay, L.T("백업을 만들 수 없습니다"), new[] { problem }); return; }
+
+            busy = true;
+            try
+            {
+                using var stop = new CancellationTokenSource();
+                overlay.Progress(L.T("백업 만드는 중"), L.T("Library, Temp, Logs 폴더는 Unity가 다시 만들기 때문에 넣지 않습니다. 프로젝트는 바꾸지 않습니다."), stop.Cancel);
+                var last = DateTime.MinValue;
+                ProjectBackup.Result r;
+                try
+                {
+                    r = await Stoppable(() => ProjectBackup.Make(p.Path, zip, (done, all) =>
+                    {
+                        if ((DateTime.UtcNow - last).TotalMilliseconds < 100 && done < all) return;
+                        last = DateTime.UtcNow;
+                        double f = all > 0 ? (double)done / all : 1;
+                        var line = (done >> 20) + " / " + Math.Max(1, all >> 20) + " MB  (" + (int)Math.Round(100 * f) + "%)";
+                        Dispatcher.UIThread.Post(() => { overlay.ProgressPart(1, 1, f); overlay.ProgressLine(line); });
+                    }, stop.Token), stop.Token);
+                }
+                catch (OperationCanceledException) { overlay.Close(0); Toast(L.T("백업을 멈췄습니다.")); return; }
+                overlay.Close(0);
+                var mb = r.Bytes < 1048576 ? Math.Max(1, (r.Bytes + 512) / 1024) + " KB" : (r.Bytes / 1048576.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+                Toast(L.T("백업을 만들었습니다: ") + Path.GetFileName(zip) + "  (" + L.T("파일 ") + r.Files + L.T("개") + ", " + mb + ")");
+                if (r.Links > 0)
+                    await Dialogs.Message(overlay, L.T("백업을 만들었습니다"), new[] { L.T("바로가기 링크(정션) ") + r.Links + L.T("개는 프로젝트 밖을 가리킬 수 있어서 넣지 않았습니다.") });
+            }
+            catch (Exception e)
+            {
+                overlay.Close(0);
+                await Dialogs.Message(overlay, L.T("백업을 만들지 못했습니다"), new[] { e.Message });
+            }
+            finally { busy = false; RenderAll(); }
         }
 
         async Task AddProject()
