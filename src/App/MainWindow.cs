@@ -251,7 +251,11 @@ namespace HaetaePm.App
         {
             RenderSide();
             main.Child = page == Page.Repos ? ReposPage() : current == null ? EmptyPage() : ProjectPage();
+            // a different page or project eases in; re-renders of the same one stay put
+            var shown = page + "|" + current?.Path;
+            if (shown != lastShown) { lastShown = shown; Motion.In(main.Child, 6, 180); }
         }
+        string lastShown;
 
         void RenderSide()
         {
@@ -259,8 +263,11 @@ namespace HaetaePm.App
             foreach (var p in projects)
             {
                 bool sel = page != Page.Repos && p == current;
-                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 8) };
-                var item = Ui.Plain(g, p.Name, sel ? "selected" : null);
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                // a thin green edge marks the open project
+                var edge = new Border { Child = g, BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = sel ? Ui.Good : Brushes.Transparent, Padding = new Thickness(13, 8, 16, 8) };
+                edge.Classes.Add("accent");
+                var item = Ui.Plain(edge, p.Name, sel ? "selected" : null);
                 var col = new StackPanel { Spacing = 2 };
                 col.Children.Add(Ui.Text(p.Name, bold: true, fg: sel ? Ui.Ink : Brush.Parse("#D0D0D0")));
                 col.Children.Add(Ui.Text(!p.Exists ? L.T("폴더를 찾지 못함") : !p.IsVpm ? L.T("VPM 프로젝트가 아님") : "Unity " + ShortUnity(p.UnityVersion) + L.T("  ·  패키지 ") + p.Installed.Count, "faint"));
@@ -467,6 +474,7 @@ namespace HaetaePm.App
 
         void FillList()
         {
+            if (expanded == null) lastOpened = null;
             list.Children.Clear();
             var p = current;
             if (p == null) return;
@@ -612,12 +620,20 @@ namespace HaetaePm.App
 
             var stack = new StackPanel();
             stack.Children.Add(g);
-            if (isOpen) stack.Children.Add(Details(name, have, info, can));
+            if (isOpen)
+            {
+                var details = Details(name, have, info, can);
+                stack.Children.Add(details);
+                if (name != lastOpened) Motion.In(details, -4, 150);
+                lastOpened = name;
+            }
             var row = new Border { Child = stack };
             row.Classes.Add("row");
             if (isOpen) row.Background = Ui.Shade;
             return row;
         }
+
+        string lastOpened;
 
         Control Details(string name, InstalledPackage have, PackageVersion info, bool can)
         {
@@ -714,10 +730,10 @@ namespace HaetaePm.App
                 var host = Ui.Host(r.Url);
                 col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + L.T("목록 받은 때: ") + Ui.Ago(r.ListingTime), "faint"));
                 foreach (var pr in r.Problems.Take(3)) col.Children.Add(Ui.Text(pr, fg: Ui.Warn, size: 12, wrap: true));
-                Grid.SetColumn(col, 1);
                 g.Children.Add(col);
                 var n = Ui.Text(L.T("패키지 ") + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub");
-                Grid.SetColumn(n, 2);
+                n.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(n, 1);
                 g.Children.Add(n);
                 rows.Children.Add(g);
             }
@@ -773,7 +789,11 @@ namespace HaetaePm.App
         }
 
         /// <summary>What just happened, in the status line at the bottom (stays until the next action).</summary>
-        void Toast(string text) => status.Text = DateTime.Now.ToString("HH:mm") + "   " + text;
+        void Toast(string text)
+        {
+            status.Text = DateTime.Now.ToString("HH:mm") + "   " + text;
+            Motion.In(status, 4, 220);
+        }
 
         static void OpenFolder(string path)
         {

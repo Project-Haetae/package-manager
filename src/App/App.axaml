@@ -33,7 +33,7 @@
 
     <!-- buttons -->
     <Style Selector="Button">
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Padding" Value="14,6" />
       <Setter Property="FontSize" Value="13" />
     </Style>
@@ -128,9 +128,35 @@
     </Style>
 
     <Style Selector="TextBox.search">
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Padding" Value="12,8" />
       <Setter Property="FontSize" Value="14" />
     </Style>
+
+    <!-- motion: kept last; App removes it when Windows' animation effects are off -->
+    <Styles>
+      <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Transitions">
+          <Transitions>
+            <BrushTransition Property="Background" Duration="0:0:0.12" />
+            <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+          </Transitions>
+        </Setter>
+      </Style>
+      <Style Selector="Border.row">
+        <Setter Property="Transitions">
+          <Transitions>
+            <BrushTransition Property="Background" Duration="0:0:0.12" />
+          </Transitions>
+        </Setter>
+      </Style>
+      <Style Selector="Border.accent">
+        <Setter Property="Transitions">
+          <Transitions>
+            <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+          </Transitions>
+        </Setter>
+      </Style>
+    </Styles>
   </Application.Styles>
 </Application>

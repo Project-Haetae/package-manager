@@ -21,7 +21,8 @@ namespace HaetaePm.App
         readonly Grid layer = new Grid { Background = Brush.Parse("#A0101010"), IsVisible = false };
         readonly Border card = new Border
         {
-            Background = Brush.Parse("#2B2B2B"), BorderBrush = Brush.Parse("#4A4A4A"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+            Background = Brush.Parse("#2B2B2B"), BorderBrush = Brush.Parse("#454545"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+            BoxShadow = BoxShadows.Parse("0 14 36 0 #70000000"),
             Padding = new Thickness(22, 18), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
         readonly Func<double> height;
@@ -100,7 +101,9 @@ namespace HaetaePm.App
                 dock.Children.Add(scroll);
                 card.Child = dock;
             }
-            layer.IsVisible = true;
+            // the dim fades in once, the card each time its content changes (progress → review)
+            if (!layer.IsVisible) { layer.IsVisible = true; Motion.In(layer, 0, 140); }
+            Motion.In(card, 8, 170);
             // keyboard focus goes into the card, so Enter can't press a button of the page underneath: the default button,
             // else the first ghost one (취소, the safe choice), else any
             Dispatcher.UIThread.Post(() =>
