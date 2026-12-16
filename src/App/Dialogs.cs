@@ -214,7 +214,7 @@ namespace HaetaePm.App
             panel.Children.Add(Ui.Text(anyError ? L.T("받거나 검사하지 못한 패키지가 있어 설치할 수 없습니다.")
                 : moved ? L.T("패키지를 받는 저장소가 바뀌었습니다. 확인한 뒤에만 설치할 수 있습니다.")
                 : consent ? L.T("위험 표시가 있습니다. 확인한 뒤에만 설치할 수 있습니다.")
-                : onlyOfficial ? L.T("VRChat 공식 SDK입니다. 위험 등급 기능은 SDK가 원래 쓰는 것입니다.")
+                : onlyOfficial ? L.T("VRChat 공식 SDK입니다. SDK의 기능 특성상 위험으로 표시될 수 있습니다.")
                 : worst == Severity.Medium ? L.T("확인이 필요한 패키지가 있습니다.")
                 : L.T("알려진 위험 신호를 찾지 못했습니다."), size: 15, bold: true, fg: color, wrap: true));
             panel.Children.Add(Ui.Text(L.T("아직 프로젝트에는 아무것도 쓰지 않았습니다. 받은 파일은 메모리에서만 검사했습니다."), "sub", wrap: true));

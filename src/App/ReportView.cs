@@ -90,7 +90,7 @@ namespace HaetaePm.App
                 root.Children.Add(new Border
                 {
                     BorderBrush = Ui.Good, BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(10, 4),
-                    Child = Ui.Text(L.T("VRChat 공식 SDK입니다. 아래의 통신, 네이티브 코드, 로그인 정보 같은 기능은 SDK가 업로드와 로그인에 원래 쓰는 것입니다. 등급은 검사 결과 그대로입니다."), "sub", wrap: true),
+                    Child = Ui.Text(L.T("VRChat 공식 SDK입니다. 업로드와 로그인에 쓰는 통신, 네이티브 코드, 로그인 정보 같은 기능 때문에 위험으로 표시될 수 있습니다."), "sub", wrap: true),
                 });
 
             // capabilities: the worst grade of each, and how many files have it
