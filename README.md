@@ -1,3 +1,5 @@
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="Haetae Package Manager" width="560"></picture></p>
+
 # Haetae 패키지 매니저
 
 **한국어** | [日本語](README.ja.md)

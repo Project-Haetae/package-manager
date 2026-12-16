@@ -54,6 +54,7 @@ namespace HaetaePm.App
         {
             Title = L.T("Haetae 패키지 매니저");
             Width = 1240; Height = 800; MinWidth = 960; MinHeight = 560;
+            try { Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://HaetaePm/Assets/haetae.ico"))); } catch (Exception) { }
             overlay = new Overlay(() => ClientSize.Height);
             // Japanese text in a Japanese font first (Malgun Gothic has kana but not every kanji form)
             if (L.Japanese) FontFamily = new FontFamily("Yu Gothic UI, Meiryo UI, Malgun Gothic, Segoe UI");
