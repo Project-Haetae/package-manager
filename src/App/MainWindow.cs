@@ -132,7 +132,13 @@ namespace HaetaePm.App
         async Task LoadAll(string keep = null)
         {
             var p = paths;
-            var (c, ps) = await Task.Run(() => (Catalog.Load(p), Projects.All(p).Select(ProjectState.Load).ToList()));
+            var (c, ps) = await Task.Run(() =>
+            {
+                var cl = Catalog.Load(p);
+                var pl = Projects.All(p).Select(ProjectState.Load).ToList();
+                cl.Origins.Infer(cl, pl);
+                return (cl, pl);
+            });
             cat = c;
             projects = ps;
             loaded = true;
@@ -146,7 +152,7 @@ namespace HaetaePm.App
         /// <summary>A repository's list changed in a way worth a look since it was last seen (new versions alone pass quietly).</summary>
         async Task Watch()
         {
-            if (busy || overlay.Asking) return;
+            if (busy || overlay.Asking || watchClosed) return;
             List<RepoChange> changes;
             try { changes = await Task.Run(() => ListingWatch.Changes(paths, cat)); } catch (Exception) { return; }
             if (changes.Count == 0 || busy || overlay.Asking) return;
@@ -181,6 +187,49 @@ namespace HaetaePm.App
             row.Children.Add(later);
             row.Children.Add(ok);
             if (await overlay.Show(panel, 680, row) == 1) ListingWatch.Accept(paths, cat, changes.Select(c => c.Repo));
+            else watchClosed = true;   // not again until the app is opened again
+        }
+        bool watchClosed;
+
+        /// <summary>
+        /// Opens the project in the Unity editor of exactly its version, as Unity Hub installed it. Packages the manifest
+        /// lacks are fetched here first: opened as is, VRChat's resolver in the editor would fetch them unchecked.
+        /// </summary>
+        async Task OpenInUnity()
+        {
+            var p = current;
+            if (p == null || busy || !p.Exists) return;
+            if (p.UnityOpen()) { Toast(L.T("Unity에서 이미 열려 있습니다.")); return; }
+            var missing = Planner.Missing(p);
+            if (missing.Count > 0 && !await Dialogs.Confirm(overlay, L.T("빠진 패키지가 있습니다"),
+                    L.T("이대로 열면 Unity 안의 VRChat SDK가 빠진 패키지를 검사 없이 받아 올 수 있습니다. 먼저 '빠진 패키지 받기'로 검사한 뒤 받는 것을 권합니다."),
+                    L.T("그래도 열기"), danger: true))
+                return;
+            var editors = await Task.Run(() => UnityEditors.All());
+            var ed = UnityEditors.For(p.UnityVersion, editors);
+            if (ed == null)
+            {
+                var have = editors.Select(e => e.Version).Distinct().OrderBy(v => v, StringComparer.Ordinal).ToList();
+                await Dialogs.Message(overlay, L.T("이 버전의 Unity가 없습니다"), new[]
+                {
+                    L.T("이 프로젝트는 Unity ") + (p.UnityVersion ?? "?") + L.T("로 만들어졌는데, Unity Hub에 그 버전이 설치되어 있지 않습니다. 다른 버전으로 열면 프로젝트가 변환될 수 있어서 열지 않았습니다."),
+                    have.Count > 0 ? L.T("설치된 버전: ") + string.Join(", ", have) : L.T("Unity Hub로 설치한 에디터를 찾지 못했습니다."),
+                    L.T("Unity Hub에서 이 버전을 설치한 뒤 다시 누르세요."),
+                });
+                return;
+            }
+            var why = await Task.Run(() => UnityEditors.SignatureProblem(ed.Exe));
+            if (why != null)
+            {
+                await Dialogs.Message(overlay, L.T("Unity를 열지 않았습니다"), new[] { why, ed.Exe, L.T("Unity Hub에서 이 버전을 다시 설치해 보세요.") });
+                return;
+            }
+            try
+            {
+                UnityEditors.Open(ed, p.Path);
+                Toast(L.T("Unity ") + ed.Version + L.T("로 여는 중입니다."));
+            }
+            catch (Exception e) { await Dialogs.Message(overlay, L.T("Unity를 열지 못했습니다"), new[] { e.Message }); }
         }
 
         /// <summary>Installed packages with a newer stable version that this project's Unity allows.</summary>
@@ -334,6 +383,14 @@ namespace HaetaePm.App
             tabs.Children.Add(Tab(L.T("설치됨"), p.Installed.Count, Page.Installed, 0));
             tabs.Children.Add(Tab(L.T("추가하기"), -1, Page.Add, 1));
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, 0, 0) };
+            if (p.Exists && p.UnityVersion != null)
+            {
+                var unity = Ui.Button(L.T("Unity로 열기"), "ghost small");
+                ToolTip.SetTip(unity, open ? L.T("Unity에서 이미 열려 있습니다") : L.T("Unity Hub로 설치한 ") + p.UnityVersion + L.T(" 에디터로 엽니다"));
+                unity.IsEnabled = !busy && !open;
+                unity.Click += async (_, _) => await OpenInUnity();
+                actions.Children.Add(unity);
+            }
             var last = p.Exists ? Backups.Undoable(paths, p, out _) : null;
             if (last != null)
             {

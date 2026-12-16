@@ -46,6 +46,8 @@ static class Program
         Run("missing packages: exactly the locked versions", Missing);
         Run("a package keeps to its first repository", Origin);
         Run("repository list changes worth a look", Watch);
+        Run("origins of packages VCC installed", Infer);
+        Run("Unity editor: exact version, signed by Unity", Editors);
         }
         finally
         {
@@ -185,7 +187,11 @@ static class Program
         Ok(ListingWatch.Changes(paths, One(f3)).Count == 0, "accepted");
 
                 var f4 = new Fake(); f4.Add("com.test.x", "1.1.0", zip11);
-        var gone = ListingWatch.Changes(paths, One(f4));
+        var quiet = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "watch-quiet") };
+        ListingWatch.Changes(quiet, One(f3));
+        Ok(ListingWatch.Changes(quiet, One(f4)).Count == 0, "a version taken away from a package not installed from here passes quietly");
+        var c4 = One(f4); var org = Origins.Load(paths); org.Record("com.test.x", c4.Repos[0]); c4.Origins = Origins.Load(paths);
+        var gone = ListingWatch.Changes(paths, c4);
         Ok(gone.Count == 1 && gone[0].Gone.Count == 1, "a version taken away is named");
 
         // B starts offering a name A already has
@@ -196,6 +202,45 @@ static class Program
         var b2 = new Fake(); b2.Add("com.test.z", "1.0.0", Pkg("com.test.z", "1.0.0")); b2.Add("com.test.y", "9.0.0", Pkg("com.test.y", "9.0.0"));
         var same = ListingWatch.Changes(pathsB, Two(a, b2));
         Ok(same.Count == 1 && same[0].Repo.Name == "Repo B" && same[0].SameName.Count == 1 && same[0].SameName[0].Contains("Repo A"), "the shared name is named");
+    }
+    static void Infer()
+    {
+        var a = new Fake(); a.Add("com.test.only", "1.0.0", Pkg("com.test.only", "1.0.0")); a.Add("com.test.both", "1.0.0", Pkg("com.test.both", "1.0.0"));
+        var b = new Fake(); b.Add("com.test.both", "1.0.0", Pkg("com.test.both", "1.0.0"));
+        var paths = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "infer") };
+        var proj = ProjectState.Load(NewProject(installed: new[] { ("com.test.only", "1.0.0", (string)null), ("com.test.both", "1.0.0", (string)null), ("com.test.gone", "1.0.0", (string)null) }));
+        var cat = Two(a, b, Origins.Load(paths));
+        cat.Origins.Infer(cat, new[] { proj });
+        var o = Origins.Load(paths);
+        string key, name;
+        Ok(o.TryGet("com.test.only", out key, out name) && name == "Repo A", "one repository offers it: recorded");
+        Ok(!o.TryGet("com.test.both", out key, out name), "two offer it: no guess");
+        Ok(!o.TryGet("com.test.gone", out key, out name), "none offers it: nothing");
+    }
+
+    static void Editors()
+    {
+        var hub = Path.Combine(root, "hub");
+        Directory.CreateDirectory(hub);
+        var all = new List<UnityEditors.Editor>
+        {
+            new UnityEditors.Editor { Version = "2022.3.22f1", Exe = @"C:\U\2022.3.22f1-x86_64\Editor\Unity.exe" },
+            new UnityEditors.Editor { Version = "2022.3.22f1", Exe = @"C:\U\2022.3.22f1\Editor\Unity.exe" },
+            new UnityEditors.Editor { Version = "2022.3.6f1", Exe = @"C:\U\2022.3.6f1\Editor\Unity.exe" },
+        };
+        Ok(UnityEditors.For("2022.3.22f1", all).Exe == @"C:\U\2022.3.22f1\Editor\Unity.exe", "exact version, plain build first");
+        Ok(UnityEditors.For("2022.3.21f1", all) == null, "a near version is not taken");
+        // signature: an unsigned file and a Microsoft-signed file are both refused
+        var fake = Path.Combine(root, "Unity.exe");
+        File.WriteAllBytes(fake, new byte[] { 0x4d, 0x5a, 0, 0 });
+        Ok(UnityEditors.SignatureProblem(fake) != null, "unsigned refused");
+        var notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "cmd.exe");
+        if (File.Exists(notepad)) Ok(UnityEditors.SignatureProblem(notepad) != null, "signed, but not by Unity: refused");
+        // a Hub list naming some other program is ignored unless it is a Unity.exe; and still checked before running
+        File.WriteAllText(Path.Combine(hub, "editors-v2.json"), "{\"data\":[{\"version\":\"2022.3.22f1\",\"location\":[\"" + notepad.Replace("\\", "\\\\") + "\"]}]}");
+        Ok(!UnityEditors.All(hub).Any(e => e.Exe.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase)), "not a Unity.exe: ignored");
+        var real = UnityEditors.All().FirstOrDefault();
+        if (real != null) Ok(UnityEditors.SignatureProblem(real.Exe) == null, "this PC's " + real.Version + " passes: " + UnityEditors.SignatureProblem(real.Exe));
     }
     static void Stop()
     {

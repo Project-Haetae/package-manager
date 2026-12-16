@@ -49,6 +49,31 @@ namespace HaetaePm
         {
             if (file == null || repo?.Key == null) return;
             map[package] = (repo.Key, Clean(repo.ToString()));
+            Save();
+        }
+
+        /// <summary>
+        /// Packages already in projects (installed by VCC, or before this app kept records) get an origin when it is
+        /// plain: exactly one repository offers the name, and it lists the installed version. Several offering it: no guess.
+        /// </summary>
+        public void Infer(Catalog cat, IEnumerable<ProjectState> projects)
+        {
+            bool changed = false;
+            foreach (var p in projects)
+                foreach (var ip in p.Installed.Values)
+                {
+                    if (ip.MissingFolder || ip.Version == null || map.ContainsKey(ip.Name)) continue;
+                    var versions = cat.Versions(ip.Name);
+                    var repos = versions.Select(v => v.Repo).Where(r => r?.Key != null).Distinct().ToList();
+                    if (repos.Count != 1 || !versions.Any(v => v.Version.Equals(ip.Version))) continue;
+                    map[ip.Name] = (repos[0].Key, Clean(repos[0].ToString()));
+                    changed = true;
+                }
+            if (changed && file != null) try { Save(); } catch (Exception) { }
+        }
+
+        void Save()
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             File.WriteAllLines(file, map.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "\t" + kv.Value.key + "\t" + kv.Value.name), new UTF8Encoding(false));
         }
@@ -64,7 +89,7 @@ namespace HaetaePm
         public readonly List<string> Rewritten = new List<string>();
         /// <summary>Names new to this repository that another repository already offers.</summary>
         public readonly List<string> SameName = new List<string>();
-        /// <summary>Versions no longer listed.</summary>
+        /// <summary>Versions no longer listed, of packages installed from this repository (others leave lists all the time).</summary>
         public readonly List<string> Gone = new List<string>();
         public int NewVersions;
         public bool Notable => Rewritten.Count + SameName.Count + Gone.Count > 0;
@@ -137,9 +162,16 @@ namespace HaetaePm
                     foreach (var name in now.Values.Select(v => v.pv.Name).Distinct())
                         if (!seenNames.Contains(name) && cat.SharedNames.ContainsKey(name))
                             c.SameName.Add(name + " (" + string.Join(", ", cat.SharedNames[name].Where(x => x != r)) + ")");
-                    foreach (var k in seen.Keys) if (!now.ContainsKey(k)) c.Gone.Add(k.Replace('\t', ' '));
+                    int gone = 0;
+                    foreach (var k in seen.Keys)
+                    {
+                        if (now.ContainsKey(k)) continue;
+                        gone++;
+                        string okey, oname;
+                        if (cat.Origins != null && cat.Origins.TryGet(k.Split('\t')[0], out okey, out oname) && okey == r.Key) c.Gone.Add(k.Replace('\t', ' '));
+                    }
                     if (c.Notable) list.Add(c);
-                    else if (c.NewVersions > 0) Save(file, now);
+                    else if (c.NewVersions > 0 || gone > 0) Save(file, now);
                 }
                 catch (Exception) { }
             }
