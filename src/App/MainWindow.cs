@@ -268,7 +268,7 @@ namespace HaetaePm.App
                 bool sel = page != Page.Repos && page != Page.Settings && p == current;
                 var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
                 // a thin green edge marks the open project
-                var edge = new Border { Child = g, BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = sel ? Ui.Good : Brushes.Transparent, Padding = new Thickness(13, 8, 16, 8) };
+                var edge = new Border { Child = g, BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = sel ? Ui.Good : Brush.Parse("#0043C383"), Padding = new Thickness(13, 8, 16, 8) };
                 edge.Classes.Add("accent");
                 var item = Ui.Plain(edge, p.Name, sel ? "selected" : null);
                 var col = new StackPanel { Spacing = 2 };
