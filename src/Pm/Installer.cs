@@ -121,7 +121,6 @@ namespace HaetaePm
             if (files.Any(f => f.Error != null)) throw new InvalidOperationException(L.T("받거나 검사하지 못한 패키지가 있습니다."));
             if (files.Any(f => f.NeedsConsent) && !o.AcceptHigh) throw new InvalidOperationException(L.T("위험 표시가 있는 패키지는 확인한 뒤에만 설치합니다."));
             if (plan.Moved.Count > 0 && !o.AcceptMoved) throw new InvalidOperationException(L.T("받는 저장소가 바뀐 패키지는 확인한 뒤에만 설치합니다."));
-            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
 
             var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("설치: ") + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + (f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + " → " : "") + f.Step.Package.Version)) };
             try
@@ -172,17 +171,26 @@ namespace HaetaePm
                 var origins = Origins.Load(o.Paths);
                 foreach (var f in files) origins.Record(f.Step.Package.Name, f.Step.Package.Repo);
             }
-            catch
+            catch (Exception e)
             {
                 tx.Rollback();
-                throw;
+                throw Explain(proj, e);
             }
+        }
+
+        /// <summary>
+        /// A change may run while Unity has the project open. A file Unity holds makes a move fail before anything of
+        /// that package changed, the transaction is rolled back, and this says why in words the user can act on.
+        /// </summary>
+        internal static Exception Explain(ProjectState proj, Exception e)
+        {
+            if (!(e is IOException || e is UnauthorizedAccessException) || !proj.UnityOpen()) return e;
+            return new IOException(L.T("Unity가 쓰고 있는 파일이 있어서 바꾸지 못했습니다. Unity에서 프로젝트를 닫은 뒤 다시 하세요.") + "\n" + e.Message, e);
         }
 
         public static void Remove(ProjectState proj, Plan plan, InstallOptions o)
         {
             if (!plan.Ok || !plan.Remove) throw new InvalidOperationException(string.Join("\n", plan.Errors));
-            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
             var names = plan.Gone.Count > 0 ? plan.Gone : new List<string> { plan.Target };
             string Named(string n) { proj.Installed.TryGetValue(n, out var g); return (g?.Title ?? n) + (g?.Version != null ? " " + g.Version : ""); }
             var tx = new Transaction(proj, o.Paths) { Summary = o.Summary ?? L.T("제거: ") + string.Join(", ", names.Select(Named)) };
@@ -199,10 +207,10 @@ namespace HaetaePm
                 tx.SaveManifest(m);
                 tx.Commit();
             }
-            catch
+            catch (Exception e)
             {
                 tx.Rollback();
-                throw;
+                throw Explain(proj, e);
             }
         }
 

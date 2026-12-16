@@ -36,9 +36,13 @@ namespace HaetaePm
         public static Plan ForInstall(Catalog cat, ProjectState proj, string name, SemVer exact = null, bool prerelease = false)
             => ForInstall(cat, proj, new Dictionary<string, SemVer>(StringComparer.Ordinal) { [name] = exact }, prerelease);
 
-        /// <summary>Several packages at once ("모두 업데이트"). A null version means the newest that fits.</summary>
-        public static Plan ForInstall(Catalog cat, ProjectState proj, IDictionary<string, SemVer> targets, bool prerelease = false)
+        /// <summary>
+        /// Several packages at once ("모두 업데이트"). A null version means the newest that fits.
+        /// from: for an asked-for package, the repository (its Key) the user picked; it is then taken from there only.
+        /// </summary>
+        public static Plan ForInstall(Catalog cat, ProjectState proj, IDictionary<string, SemVer> targets, bool prerelease = false, IDictionary<string, string> from = null)
         {
+            string From(string n) => from != null && targets.ContainsKey(n) && from.TryGetValue(n, out var k) ? k : null;
             var plan = new Plan { Target = targets.Keys.FirstOrDefault() };
             var chosen = new Dictionary<string, PackageVersion>(StringComparer.Ordinal);
             var why = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -54,7 +58,7 @@ namespace HaetaePm
                 SemVer exact;
                 if (targets.TryGetValue(n, out exact) && exact != null)
                 {
-                    pick = cat.Candidates(n).FirstOrDefault(v => v.Version.Equals(exact));
+                    pick = cat.Candidates(n, From(n)).FirstOrDefault(v => v.Version.Equals(exact));
                     if (pick == null) { plan.Errors.Add(n + " " + exact + L.T(" 버전을 저장소에서 찾지 못했습니다.")); continue; }
                     var broken = ranges.Where(r => !r.Range.Satisfies(exact)).ToList();
                     if (broken.Count > 0) { plan.Errors.Add(n + " " + exact + L.T("은(는) ") + string.Join(", ", broken.Select(b => b.From + L.T("의 요구(") + b.Range + ")")) + L.T("와 맞지 않습니다.")); continue; }
@@ -65,7 +69,7 @@ namespace HaetaePm
                     if (!targets.ContainsKey(n) && !chosen.ContainsKey(n) && proj.Installed.TryGetValue(n, out have) && have.Version != null && !have.MissingFolder
                         && ranges.All(r => r.Range.Satisfies(have.Version)))
                         continue;   // what is installed already fits
-                    var versions = cat.Candidates(n);
+                    var versions = cat.Candidates(n, From(n));
                     if (versions.Count == 0)
                     {
                         if (failed.Add(n)) plan.Errors.Add(n + L.T("을(를) 제공하는 저장소가 없습니다") + (why.ContainsKey(n) ? " (" + why[n] + ")" : "") + ".");
@@ -121,10 +125,15 @@ namespace HaetaePm
             foreach (var s in plan.Steps)
             {
                 string okey, oname;
+                bool picked = From(s.Package.Name) != null;
                 if (cat.Origins != null && cat.Origins.TryGet(s.Package.Name, out okey, out oname) && s.Package.Repo?.Key != okey)
-                    plan.Moved.Add(s.Package.Title + L.T("은(는) 전에 '") + oname + L.T("' 저장소에서 받았는데, 이번에는 '") + s.Package.Repo + L.T("' 저장소의 것입니다. 전의 저장소에서는 더 이상 받을 수 없습니다."));
+                    // still asked about when the user picked it: another repository is another publisher to trust
+                    plan.Moved.Add(picked
+                        ? s.Package.Title + L.T("은(는) 전에 '") + oname + L.T("' 저장소에서 받았는데, 고른 대로 '") + s.Package.Repo + L.T("' 저장소의 것으로 바꿉니다.")
+                        : s.Package.Title + L.T("은(는) 전에 '") + oname + L.T("' 저장소에서 받았는데, 이번에는 '") + s.Package.Repo + L.T("' 저장소의 것입니다. 전의 저장소에서는 더 이상 받을 수 없습니다."));
                 List<Repository> shared;
-                if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
+                if (picked) { }   // the user chose among them knowingly
+                else if (cat.SharedNames.TryGetValue(s.Package.Name, out shared))
                     plan.Notes.Add(s.Package.Name + L.T("은(는) 여러 저장소(") + string.Join(", ", shared) + L.T(")가 제공합니다. ") + s.Package.Repo + L.T("의 것을 설치합니다."));
             }
             plan.Legacy.AddRange(Legacy.Find(proj, plan.Steps, plan.Notes));

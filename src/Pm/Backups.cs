@@ -101,7 +101,6 @@ namespace HaetaePm
         /// <summary>Puts the project back as it was before the last change. Everything taken out goes to a new backup.</summary>
         public static void Undo(ProjectState proj, Backup b, InstallOptions o)
         {
-            if (proj.UnityOpen()) throw new InvalidOperationException(L.T("Unity에서 이 프로젝트가 열려 있습니다. 프로젝트를 닫은 뒤 다시 하세요."));
             string why;
             var check = Undoable(o.Paths, proj, out why);
             if (check == null || check.Dir != b.Dir) throw new InvalidOperationException(why ?? L.T("마지막 작업이 바뀌었습니다. 다시 열어 보세요."));
@@ -133,10 +132,10 @@ namespace HaetaePm
                 else { tx.EditManifest(); if (File.Exists(proj.ManifestPath)) File.Delete(proj.ManifestPath); }
                 tx.Commit();
             }
-            catch
+            catch (Exception e)
             {
                 tx.Rollback();
-                throw;
+                throw Installer.Explain(proj, e);
             }
         }
     }

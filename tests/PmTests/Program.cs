@@ -38,7 +38,8 @@ static class Program
             Run("위험 is not installed without consent", Gate);
             Run("same version, different file", PinMismatch);
             Run("hash differs from the listing", ListingSha);
-            Run("Unity open: refuse", UnityOpen);
+            Run("Unity open: changes go ahead, a held file puts all back", UnityOpen);
+            Run("picking the repository a package comes from", PickRepo);
             Run("remove: backup and manifest", Remove);
             Run("official SDK: no checkbox, still 위험", OfficialExempt);
             Run("plan: update several at once", PlanMany);
@@ -982,16 +983,73 @@ static class Program
     {
         var f = Standard();
         var path = NewProject();
-        Directory.CreateDirectory(Path.Combine(path, "Temp"));
-        using (new FileStream(Path.Combine(path, "Temp", "UnityLockfile"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        var o = Opts(f);
+        var temp = Path.Combine(path, "Temp");
+        Directory.CreateDirectory(temp);
+        // every file of the project but Unity's Temp, with its hash
+        string Snap() => string.Join("\n", Directory.GetFiles(path, "*", SearchOption.AllDirectories)
+            .Where(x => !x.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => x, StringComparer.Ordinal).Select(x => x.Substring(path.Length) + " " + VpmFetch.Sha256Hex(File.ReadAllBytes(x))));
+        using (new FileStream(Path.Combine(temp, "UnityLockfile"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
-            var proj = ProjectState.Load(path);
-            Ok(proj.UnityOpen(), "lock detected");
-            var plan = Planner.ForInstall(f.Catalog(), proj, "com.test.b");
-            var files = Installer.Prepare(plan, Opts(f));
-            Throws(() => Installer.Apply(proj, plan, files, Opts(f)), "refused while open", "Unity");
+            Ok(ProjectState.Load(path).UnityOpen(), "lock detected");
+            var plan = Planner.ForInstall(f.Catalog(), ProjectState.Load(path), "com.test.b", SemVer.Parse("1.0.0"));
+            Installer.Apply(ProjectState.Load(path), plan, Installer.Prepare(plan, o), o);
+            Ok(File.Exists(Path.Combine(path, "Packages", "com.test.b", "package.json")), "installed while Unity is open");
+
+            // Unity holds a file of the package (a loaded DLL): update and removal stop, and nothing is left half done
+            var before = Snap();
+            using (new FileStream(Path.Combine(path, "Packages", "com.test.b", "package.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var up = Planner.ForInstall(f.Catalog(), ProjectState.Load(path), "com.test.b");
+                var files = Installer.Prepare(up, o);
+                Throws(() => Installer.Apply(ProjectState.Load(path), up, files, o), "update meets a held file", "Unity");
+                Ok(Snap() == before, "update put back whole");
+                Throws(() => Installer.Remove(ProjectState.Load(path), Planner.ForRemove(ProjectState.Load(path), "com.test.b"), o), "removal meets a held file", "Unity");
+                Ok(Snap() == before, "removal put back whole");
+            }
+            Ok(!Directory.GetDirectories(Path.Combine(path, "Packages"), ".haetaepm-*").Any(), "no hidden folders left");
+            // let go of it: the removal goes through, Unity still open
+            Installer.Remove(ProjectState.Load(path), Planner.ForRemove(ProjectState.Load(path), "com.test.b"), o);
+            Ok(!Directory.Exists(Path.Combine(path, "Packages", "com.test.b")), "removed once nothing is held");
         }
         Ok(!ProjectState.Load(path).UnityOpen(), "closed lock is not open");
+    }
+
+    static void PickRepo()
+    {
+        var a = new Fake(); a.Add("com.test.x", "1.0.0", Pkg("com.test.x", "1.0.0"));
+        var b = new Fake(); b.Add("com.test.x", "2.0.0", Pkg("com.test.x", "2.0.0"));
+        var both = new Fake(); both.Zips["com.test.x@1.0.0"] = a.Zips["com.test.x@1.0.0"]; both.Zips["com.test.x@2.0.0"] = b.Zips["com.test.x@2.0.0"];
+        const string A = "https://a.invalid/index.json", B = "https://b.invalid/index.json";
+        var path = NewProject();
+        var o = Opts(both);
+        Dictionary<string, SemVer> X(string v = null) => new Dictionary<string, SemVer> { ["com.test.x"] = v == null ? null : SemVer.Parse(v) };
+        Dictionary<string, string> From(string key) => new Dictionary<string, string> { ["com.test.x"] = key };
+
+        var cat = Two(a, b, Origins.Load(o.Paths));
+        Ok(cat.Providers("com.test.x").Select(r => r.Name).SequenceEqual(new[] { "Repo A", "Repo B" }), "both offer it");
+        Ok(cat.DefaultProvider("com.test.x")?.Name == "Repo B", "unpicked: the newest version's");
+
+        // picked A: A's 1.0.0, though B has a newer one
+        var pA = Planner.ForInstall(cat, ProjectState.Load(path), X(), false, From(A));
+        Ok(pA.Ok && pA.Steps[0].Package.ToString() == "com.test.x 1.0.0" && pA.Steps[0].Package.Repo.Name == "Repo A" && pA.Moved.Count == 0, "A's: " + string.Join("; ", pA.Errors));
+        Installer.Apply(ProjectState.Load(path), pA, Installer.Prepare(pA, o), o);
+        Ok(Origins.Load(o.Paths).TryGet("com.test.x", out var key, out _) && key == A, "A is now its repository");
+
+        // later picked B: B's 2.0.0, still asked about since another publisher is trusted now
+        var cat2 = Two(a, b, Origins.Load(o.Paths));
+        Ok(cat2.DefaultProvider("com.test.x")?.Name == "Repo A", "unpicked now: where it came from");
+        var pB = Planner.ForInstall(cat2, ProjectState.Load(path), X(), false, From(B));
+        Ok(pB.Ok && pB.Steps[0].Package.ToString() == "com.test.x 2.0.0" && pB.Moved.Count == 1 && pB.Moved[0].Contains("Repo B"), "B's, asked about: " + string.Join("; ", pB.Moved));
+        Throws(() => Installer.Apply(ProjectState.Load(path), pB, Installer.Prepare(pB, o), o), "not without AcceptMoved", null);
+
+        // a picked repository is the only one: no version of another's, and none from a repository that lacks it
+        Ok(!Planner.ForInstall(cat2, ProjectState.Load(path), X("2.0.0"), false, From(A)).Ok, "B's version number from A: no");
+        Ok(!Planner.ForInstall(cat2, ProjectState.Load(path), X(), false, From("https://elsewhere.invalid/index.json")).Ok, "a repository without it: no");
+        // a pick only speaks for the package it was made for
+        var pDep = Planner.ForInstall(cat2, ProjectState.Load(path), new Dictionary<string, SemVer> { ["com.test.y"] = null }, false, From(B));
+        Ok(!pDep.Ok, "no such package, pick or not");
     }
 
     static void PlanMany()

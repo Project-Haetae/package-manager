@@ -93,7 +93,10 @@ namespace HaetaePm
             catch (Exception) { }
         }
 
-        /// <summary>Unity has this project open (it holds Temp/UnityLockfile). Installing then could fail halfway on locked files.</summary>
+        /// <summary>
+        /// Unity has this project open (it holds Temp/UnityLockfile). Changes still go ahead: every move is a rename that
+        /// fails whole on a file Unity holds, and the change is then rolled back (see Installer.Explain).
+        /// </summary>
         public bool UnityOpen()
         {
             var lockFile = System.IO.Path.Combine(Path, "Temp", "UnityLockfile");

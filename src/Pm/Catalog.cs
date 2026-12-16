@@ -86,13 +86,25 @@ namespace HaetaePm
         /// The versions an install may take: only those of the repository the package first came from, while that
         /// repository still offers it; when it no longer does, all of them (and the plan asks the user about the move).
         /// </summary>
-        public IReadOnlyList<PackageVersion> Candidates(string name)
+        public IReadOnlyList<PackageVersion> Candidates(string name, string from = null)
         {
             var all = Versions(name);
+            // the repository the user picked, and only that one: nothing else stands in for it
+            if (from != null) return all.Where(v => v.Repo?.Key == from).ToList();
             string key, repoName;
             if (Origins == null || !Origins.TryGet(name, out key, out repoName)) return all;
             var mine = all.Where(v => v.Repo?.Key == key).ToList();
             return mine.Count > 0 ? mine : all;
+        }
+
+        /// <summary>Every repository that offers this name, in listing order.</summary>
+        public List<Repository> Providers(string name) => Versions(name).Select(v => v.Repo).Where(r => r?.Key != null).Distinct().OrderBy(r => Repos.IndexOf(r)).ToList();
+
+        /// <summary>Where an install takes this name from unless the user picks: its origin while that still offers it, else the newest version's.</summary>
+        public Repository DefaultProvider(string name)
+        {
+            var c = Candidates(name);
+            return c.Count > 0 ? c[0].Repo : null;
         }
 
         public PackageVersion Latest(string name, bool prerelease = false) => Versions(name).FirstOrDefault(p => prerelease || !p.Version.IsPrerelease);
