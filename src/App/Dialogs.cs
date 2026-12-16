@@ -27,7 +27,8 @@ namespace HaetaePm.App
         };
         readonly Func<double> height;
         TaskCompletionSource<int> tcs;
-        TextBlock progressLine;
+        TextBlock progressLine, stepLine;
+        ProgressBar bar;
         Action cancel;
         Button cancelButton;
 
@@ -59,9 +60,15 @@ namespace HaetaePm.App
             head.Children.Add(Ui.Logo(24, Ui.Ink, 6));
             head.Children.Add(Ui.Text(title, "head"));
             panel.Children.Add(head);
-            panel.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, MinHeight = 3, CornerRadius = new CornerRadius(0), Foreground = Ui.Good, Background = Ui.Line });
+            bar = new ProgressBar { IsIndeterminate = true, Height = 3, MinHeight = 3, CornerRadius = new CornerRadius(2), Foreground = Ui.Good, Background = Ui.Line };
+            panel.Children.Add(bar);
+            var lines = new StackPanel { Spacing = 2 };
+            stepLine = Ui.Text("", fg: Ui.Ink);
+            stepLine.IsVisible = false;
+            lines.Children.Add(stepLine);
             progressLine = Ui.Text("", "sub");
-            panel.Children.Add(progressLine);
+            lines.Children.Add(progressLine);
+            panel.Children.Add(lines);
             panel.Children.Add(Ui.Text(note, "faint", wrap: true));
             cancel = onCancel;
             cancelButton = null;
@@ -85,6 +92,30 @@ namespace HaetaePm.App
         }
 
         public void ProgressLine(string s) { if (progressLine != null) progressLine.Text = s; }
+
+        /// <summary>Package i of n (from 1), done this far (0..1) when its size is known.</summary>
+        public void ProgressPart(int i, int n, double done)
+        {
+            if (bar == null) return;
+            bar.IsIndeterminate = false;
+            bar.Minimum = 0; bar.Maximum = Math.Max(1, n);
+            bar.Value = Math.Max(0, i - 1) + Math.Clamp(done, 0, 1);
+        }
+
+        /// <summary>Several packages: the bar counts them, and fills within one as its download goes.</summary>
+        public void ProgressStep(int i, int n, string what)
+        {
+            if (stepLine == null || bar == null) return;
+            stepLine.IsVisible = true;
+            stepLine.Text = (n > 1 ? i + " / " + n + "   " : "") + what;
+            if (n > 1)
+            {
+                bar.IsIndeterminate = false;
+                bar.Minimum = 0; bar.Maximum = n;
+                bar.Value = i - 1 + 0.15;
+            }
+            progressLine.Text = "";
+        }
 
         void Put(Control body, double width, Control footer = null)
         {
@@ -119,6 +150,8 @@ namespace HaetaePm.App
             layer.IsVisible = false;
             card.Child = null;
             progressLine = null;
+            stepLine = null;
+            bar = null;
             cancel = null;
             cancelButton = null;
             var t = tcs;

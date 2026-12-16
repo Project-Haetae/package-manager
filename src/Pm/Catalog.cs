@@ -30,6 +30,8 @@ namespace HaetaePm
         public bool Official;
         /// <summary>VRChat's own SDK listing (vrc-official), not the curated one that carries other people's packages.</summary>
         public bool VrchatOfficial;
+        /// <summary>Added in this app (repos.tsv), so it can be taken out here; VCC's are VCC's to change.</summary>
+        public bool Own;
         public DateTime? ListingTime;
         public readonly List<string> Problems = new List<string>();
         public int Count;
@@ -103,6 +105,13 @@ namespace HaetaePm
             }
             foreach (var user in VccSettings.Read(paths).Repos)
                 cat.AddListing(user.LocalPath, user.Name, user.Url, false, paths);
+            // then the ones added here (one VCC also has stays VCC's)
+            foreach (var own in OwnRepos.List(paths))
+            {
+                if (cat.Repos.Any(r => OwnRepos.Same(r.Url, own.Url))) continue;
+                cat.AddListing(null, own.Name, own.Url, false, paths);
+                cat.Repos[cat.Repos.Count - 1].Own = true;
+            }
             cat.Finish();
             cat.Origins = Origins.Load(paths);
             return cat;

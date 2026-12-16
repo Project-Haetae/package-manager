@@ -48,6 +48,7 @@ static class Program
         Run("repository list changes worth a look", Watch);
         Run("origins of packages VCC installed", Infer);
         Run("Unity editor: exact version, signed by Unity", Editors);
+        Run("repositories added in the app", Repos);
         }
         finally
         {
@@ -241,6 +242,39 @@ static class Program
         Ok(!UnityEditors.All(hub).Any(e => e.Exe.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase)), "not a Unity.exe: ignored");
         var real = UnityEditors.All().FirstOrDefault();
         if (real != null) Ok(UnityEditors.SignatureProblem(real.Exe) == null, "this PC's " + real.Version + " passes: " + UnityEditors.SignatureProblem(real.Exe));
+    }
+    static void Repos()
+    {
+        Uri u;
+        Ok(OwnRepos.AddressProblem("http://example.com/index.json", out u) != null, "http refused");
+        Ok(OwnRepos.AddressProblem("https://user:pw@example.com/index.json", out u) != null, "user info refused");
+        Ok(OwnRepos.AddressProblem("vcc://vpm/addRepo?url=https://x", out u) != null, "vcc:// not taken yet");
+        Ok(OwnRepos.AddressProblem("file:///C:/x.json", out u) != null, "file refused");
+        Ok(OwnRepos.AddressProblem(" https://example.com/index.json ", out u) == null && u.AbsoluteUri == "https://example.com/index.json", "https taken");
+
+        // preview: what it offers, what it shares, and VRChat names skipped
+        var used = new Fake(); used.Add("com.test.shared", "1.0.0", Pkg("com.test.shared", "1.0.0"));
+        var existing = Two(used, null);
+        var offer = new Fake();
+        offer.Add("com.test.shared", "2.0.0", Pkg("com.test.shared", "2.0.0"));
+        offer.Add("com.test.fresh", "1.0.0", Pkg("com.test.fresh", "1.0.0"));
+        offer.Add("com.vrchat.base", "9.9.9", Pkg("com.vrchat.base", "9.9.9"));
+        var bytes = System.Text.Encoding.UTF8.GetBytes(offer.Listing("repo.new"));
+        var look = OwnRepos.Preview(bytes, "https://new.invalid/index.json", existing);
+        Ok(look.Newest.Count == 2, "two packages offered (the VRChat name skipped): " + look.Newest.Count);
+        Ok(look.Shared.Count == 1 && look.Shared[0].Contains("com.test.shared") && look.Shared[0].Contains("Repo A"), "shared name named: " + string.Join("; ", look.Shared));
+        Ok(look.Repo.Problems.Any(p => p.Contains("com.vrchat.base")), "the skip is said");
+
+        // added: in the catalog as our own; taken out: gone, listing file too
+        var paths = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "repos") };
+        OwnRepos.Add(paths, "https://new.invalid/index.json", look.Repo.Name, bytes);
+        var cat = Catalog.Load(paths);
+        var r = cat.Repos.FirstOrDefault(x => x.Url == "https://new.invalid/index.json");
+        Ok(r != null && r.Own && cat.Versions("com.test.fresh").Count == 1, "loaded as our own");
+        OwnRepos.Remove(paths, "https://new.invalid/index.json");
+        var cat2 = Catalog.Load(paths);
+        Ok(!cat2.Repos.Any(x => x.Url == "https://new.invalid/index.json") && cat2.Versions("com.test.fresh").Count == 0, "taken out");
+        Ok(!File.Exists(Path.Combine(paths.ListingsFolder, Listings.FileFor("https://new.invalid/index.json"))), "its list file removed");
     }
     static void Stop()
     {

@@ -705,13 +705,19 @@ namespace HaetaePm.App
             var head = new StackPanel { Spacing = 4, Margin = new Thickness(24, 20, 24, 0) };
             var tr = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
             tr.Children.Add(Ui.Text(L.T("저장소"), size: 20, bold: true));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             var refresh = Ui.Button(L.T("목록 새로 고침"), "ghost small");
             refresh.IsEnabled = !busy;
             refresh.Click += async (_, _) => await RefreshListings();
-            Grid.SetColumn(refresh, 1);
-            tr.Children.Add(refresh);
+            buttons.Children.Add(refresh);
+            var addRepo = Ui.Button(L.T("+ 저장소 추가"), "primary small");
+            addRepo.IsEnabled = !busy;
+            addRepo.Click += async (_, _) => await AddRepo();
+            buttons.Children.Add(addRepo);
+            Grid.SetColumn(buttons, 1);
+            tr.Children.Add(buttons);
             head.Children.Add(tr);
-            head.Children.Add(Ui.Text(L.T("VCC에 추가한 저장소를 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요."), "sub", wrap: true));
+            head.Children.Add(Ui.Text(L.T("VCC에 추가한 저장소는 읽기만 합니다. 여기서 추가한 저장소는 이 앱에만 추가되고, 여기서 뺄 수 있습니다."), "sub", wrap: true));
 
             // packages (not versions) each repository offers
             var perRepo = cat.Names.SelectMany(n => cat.Versions(n).Select(v => v.Repo).Distinct()).Where(r => r != null).GroupBy(r => r).ToDictionary(g => g.Key, g => g.Count());
@@ -726,15 +732,23 @@ namespace HaetaePm.App
                 t.Children.Add(Ui.Text(RepoName(r), bold: true));
                 if (r.VrchatOfficial) t.Children.Add(Ui.Text(L.T("VRChat 공식"), fg: Ui.Good, size: 12));
                 else if (r.Official) t.Children.Add(Ui.Text(L.T("VRChat 큐레이션"), "sub"));
+                else t.Children.Add(Ui.Text(r.Own ? L.T("이 앱에서 추가") : "VCC", "faint"));
                 col.Children.Add(t);
                 var host = Ui.Host(r.Url);
                 col.Children.Add(Ui.Text((host.Length > 0 ? host + "   ·   " : "") + L.T("목록 받은 때: ") + Ui.Ago(r.ListingTime), "faint"));
                 foreach (var pr in r.Problems.Take(3)) col.Children.Add(Ui.Text(pr, fg: Ui.Warn, size: 12, wrap: true));
                 g.Children.Add(col);
-                var n = Ui.Text(L.T("패키지 ") + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub");
-                n.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(n, 1);
-                g.Children.Add(n);
+                var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
+                right.Children.Add(Ui.Text(L.T("패키지 ") + (perRepo.TryGetValue(r, out var pc) ? pc : 0), "sub"));
+                if (r.Own)
+                {
+                    var take = Ui.Button(L.T("빼기"), "link");
+                    var repo = r;
+                    take.Click += async (_, _) => await RemoveRepo(repo);
+                    right.Children.Add(take);
+                }
+                Grid.SetColumn(right, 1);
+                g.Children.Add(right);
                 rows.Children.Add(g);
             }
             var content = new StackPanel { Margin = new Thickness(24, 14, 24, 24) };
@@ -818,7 +832,7 @@ namespace HaetaePm.App
             {
                 using var stop = new CancellationTokenSource();
                 overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."), stop.Cancel);
-                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)), Cancel = stop.Token };
+                var o = Watched(new InstallOptions { Paths = paths, Cancel = stop.Token });
                 List<Checked> files;
                 try { files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token); }
                 catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
@@ -908,7 +922,7 @@ namespace HaetaePm.App
                 overlay.Progress(L.T("받아서 검사하는 중"), L.T("설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다."), stop.Cancel);
                 var plan = new Plan { Target = pv.Name };
                 plan.Steps.Add(new PlanStep { Package = pv, Direct = true, Why = "" });
-                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)), Cancel = stop.Token };
+                var o = Watched(new InstallOptions { Paths = paths, Cancel = stop.Token });
                 var files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token);
                 await ReportView.Show(overlay, files[0]);
             }
@@ -962,7 +976,7 @@ namespace HaetaePm.App
             {
                 L.T("받은 패키지는 디스크에 쓰지 않고 메모리에서 검사합니다. 패키지의 코드는 실행하지 않습니다."),
                 L.T("검사는 파일과 코드를 읽어 보는 정적 검사입니다. 위험 표시가 곧 악성이라는 뜻은 아니고, 표시가 없다고 안전이 보장되지도 않습니다. 위험 표시가 있으면 '자세히 보기'에서 근거를 확인하세요."),
-                L.T("VCC의 설정과 저장소는 읽기만 합니다. 저장소를 추가하거나 빼는 것은 VCC에서 하세요."),
+                L.T("VCC의 설정과 저장소는 읽기만 합니다. 이 앱에서 추가한 저장소는 이 앱에만 추가됩니다."),
                 L.T("바꾸기 전의 파일은 백업에 남고, 마지막 작업은 되돌릴 수 있습니다. Unity에서 프로젝트가 열려 있으면 바꾸지 않습니다."),
             })
             {
@@ -1062,6 +1076,140 @@ namespace HaetaePm.App
                 busy = false;
                 await LoadAll(p.Path);
             }
+        }
+
+        /// <summary>Progress for fetching: which package of how many, and how fast the current one comes.</summary>
+        InstallOptions Watched(InstallOptions o)
+        {
+            var started = DateTime.UtcNow;
+            int at = 1, of = 1;
+            o.Step = (i, n, pv) => { started = DateTime.UtcNow; at = i; of = n; Dispatcher.UIThread.Post(() => overlay.ProgressStep(i, n, pv.Title + " " + pv.Version)); };
+            o.Progress = s =>
+            {
+                // Haetae says "받는 중: 36 MB", or "36 / 120 MB" when the server gave the size
+                var m = System.Text.RegularExpressions.Regex.Match(s ?? "", @"(\d+)(?: / (\d+))? MB$");
+                var sec = (DateTime.UtcNow - started).TotalSeconds;
+                double got = m.Success ? int.Parse(m.Groups[1].Value) : 0;
+                if (m.Success && m.Groups[2].Success)
+                {
+                    double all = int.Parse(m.Groups[2].Value);
+                    int i = at, n = of;
+                    if (all > 0) Dispatcher.UIThread.Post(() => overlay.ProgressPart(i, n, got / all));
+                    if (all > 0) s += "  (" + (int)Math.Round(100 * Math.Min(1, got / all)) + "%)";
+                }
+                if (m.Success && sec > 0.5) s += "   ·   " + (got / sec).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB/s";
+                Dispatcher.UIThread.Post(() => overlay.ProgressLine(s));
+            };
+            return o;
+        }
+
+        /// <summary>
+        /// A repository added here: its list is fetched first (https only, through Haetae's fetcher) and shown, with the
+        /// names it shares with repositories already in use; only then is it added, to this app's list alone.
+        /// </summary>
+        async Task AddRepo()
+        {
+            if (busy) return;
+            var box = new TextBox { Watermark = "https://example.com/index.json", MinWidth = 460 };
+            var ask = new StackPanel { Spacing = 8 };
+            ask.Children.Add(Ui.Text(L.T("저장소 추가"), "head"));
+            ask.Children.Add(Ui.Text(L.T("저장소 목록(JSON)의 주소를 넣으세요. 먼저 목록만 받아 어떤 패키지가 들어 있는지 확인하고, 그다음에 추가합니다."), "sub", wrap: true));
+            ask.Children.Add(box);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+            var no = Ui.Button(L.T("취소"), "ghost");
+            var go = Ui.Button(L.T("목록 받아 보기"), "primary");
+            go.IsDefault = true;
+            no.Click += (_, _) => overlay.Close(0);
+            go.Click += (_, _) => overlay.Close(1);
+            row.Children.Add(no);
+            row.Children.Add(go);
+            var shown = overlay.Show(ask, 560, row);
+            Dispatcher.UIThread.Post(() => box.Focus(), DispatcherPriority.Input);
+            if (await shown != 1) return;
+
+            Uri u;
+            var problem = OwnRepos.AddressProblem(box.Text, out u);
+            if (problem == null && cat.Repos.Any(r => OwnRepos.Same(r.Url, u.AbsoluteUri))) problem = L.T("이미 있는 저장소입니다.");
+            if (problem != null) { await Dialogs.Message(overlay, L.T("추가할 수 없습니다"), new[] { problem }); return; }
+            var url = u.AbsoluteUri;
+
+            busy = true;
+            byte[] bytes;
+            OwnRepos.Look look;
+            try
+            {
+                using var stop = new CancellationTokenSource();
+                overlay.Progress(L.T("저장소 목록 받는 중"), L.T("목록만 받아서 메모리에서 읽습니다. 아직 아무것도 추가하지 않았습니다."), stop.Cancel);
+                overlay.ProgressLine(Ui.Host(url));
+                try
+                {
+                    bytes = await Stoppable(() => Haetae.VpmFetch.Download(url, new Haetae.FetchOptions { MaxBytes = Catalog.MaxListing, TimeoutSeconds = 60 },
+                        s => { stop.Token.ThrowIfCancellationRequested(); Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)); }), stop.Token);
+                }
+                catch (OperationCanceledException) { overlay.Close(0); Toast(L.T("목록 받기를 멈췄습니다.")); return; }
+                look = OwnRepos.Preview(bytes, url, cat);
+                overlay.Close(0);
+            }
+            catch (Exception e)
+            {
+                await Dialogs.Message(overlay, L.T("목록을 받지 못했습니다"), new[] { e.Message });
+                return;
+            }
+            finally { busy = false; }
+
+            if (look.Repo.Count == 0)
+            {
+                await Dialogs.Message(overlay, L.T("추가할 수 없습니다"), new[] { L.T("저장소 목록 형식이 아니거나, 받을 수 있는 패키지가 없습니다.") }.Concat(look.Repo.Problems).ToList());
+                return;
+            }
+
+            var panel = new StackPanel { Spacing = 6 };
+            panel.Children.Add(Ui.Text(L.T("이 저장소를 추가할까요?"), "head"));
+            var name = look.Repo.Name ?? Ui.Host(url);
+            panel.Children.Add(Ui.Text(name, size: 15, bold: true, fg: Ui.Ink, wrap: true));
+            panel.Children.Add(Ui.Text(Ui.Host(url) + "   ·   " + L.T("패키지 ") + look.Newest.Count + L.T("개"), "sub"));
+            foreach (var pr in look.Repo.Problems.Take(4)) panel.Children.Add(Ui.Text(pr, fg: Ui.Warn, wrap: true));
+            if (look.Shared.Count > 0)
+            {
+                panel.Children.Add(Ui.Text(L.T("이미 쓰는 저장소에 있는 이름: ") + string.Join(", ", look.Shared.Take(6)) + (look.Shared.Count > 6 ? L.T(" 외 ") + (look.Shared.Count - 6) + L.T("개") : ""), fg: Ui.Warn, wrap: true));
+                panel.Children.Add(Ui.Text(L.T("같은 이름의 다른 패키지일 수 있습니다. 이미 설치한 패키지는 처음 받은 저장소에서 계속 받습니다."), "faint", wrap: true));
+            }
+            var list = new StackPanel { Spacing = 2, Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var v in look.Newest.Take(14))
+            {
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                g.Children.Add(Ui.Text(v.Title + "   " + v.Name, fg: Ui.Ink));
+                var ver = Ui.Text(v.Version.ToString(), "faint");
+                Grid.SetColumn(ver, 1);
+                g.Children.Add(ver);
+                list.Children.Add(g);
+            }
+            if (look.Newest.Count > 14) list.Children.Add(Ui.Text(L.T(" 외 ") + (look.Newest.Count - 14) + L.T("개"), "faint"));
+            panel.Children.Add(new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 1), Padding = new Thickness(0, 8), Child = list });
+            panel.Children.Add(Ui.Text(L.T("목록에는 패키지의 주소만 들어 있습니다. 패키지는 설치할 때 받아서 검사합니다. 이 앱의 목록에만 추가하고, VCC 설정은 바꾸지 않습니다."), "faint", wrap: true));
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = Ui.Button(L.T("취소"), "ghost");
+            var add = Ui.Button(L.T("추가"), "primary");   // not the default: adding a repository is a deliberate click
+            cancel.Click += (_, _) => overlay.Close(0);
+            add.Click += (_, _) => overlay.Close(1);
+            foot.Children.Add(cancel);
+            foot.Children.Add(add);
+            if (await overlay.Show(panel, 620, foot) != 1) return;
+            try { OwnRepos.Add(paths, url, look.Repo.Name, bytes); }
+            catch (Exception e) { await Dialogs.Message(overlay, L.T("추가하지 못했습니다"), new[] { e.Message }); return; }
+            Toast(L.T("저장소를 추가했습니다: ") + name);
+            await LoadAll(current?.Path);
+        }
+
+        async Task RemoveRepo(Repository r)
+        {
+            if (busy || !r.Own) return;
+            if (!await Dialogs.Confirm(overlay, RepoName(r) + L.T(" 저장소를 뺄까요?"),
+                    L.T("이 앱의 저장소 목록에서만 뺍니다. 이 저장소에서 설치한 패키지는 프로젝트에 그대로 남지만, 이 저장소에서 업데이트를 받을 수는 없게 됩니다."), L.T("빼기"), danger: true))
+                return;
+            OwnRepos.Remove(paths, r.Url);
+            Toast(L.T("저장소를 뺐습니다: ") + RepoName(r));
+            await LoadAll(current?.Path);
         }
 
         async Task RefreshListings()

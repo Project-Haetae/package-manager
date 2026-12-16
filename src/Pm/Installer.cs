@@ -39,6 +39,8 @@ namespace HaetaePm
         /// <summary>Tests replace the network with this. Null: Haetae's fetcher (VCC's cache first, then https).</summary>
         public Func<PackageVersion, VpmFetch.Got> Fetch;
         public Action<string> Progress;
+        /// <summary>Package i of n is being fetched and checked (from 1).</summary>
+        public Action<int, int, PackageVersion> Step;
         /// <summary>The user saw the 위험 results and chose to install anyway.</summary>
         public bool AcceptHigh;
         /// <summary>The user saw that a package would come from another repository than before, and went on.</summary>
@@ -64,10 +66,12 @@ namespace HaetaePm
             var list = new List<Checked>();
             // Haetae's fetcher reports progress while it reads: throwing there stops a download partway
             Action<string> progress = s => { o.Cancel.ThrowIfCancellationRequested(); o.Progress?.Invoke(s); };
+            int at = 0;
             foreach (var step in plan.Steps)
             {
                 o.Cancel.ThrowIfCancellationRequested();
                 var pv = step.Package;
+                o.Step?.Invoke(++at, plan.Steps.Count, pv);
                 var c = new Checked { Step = step };
                 list.Add(c);
                 try
