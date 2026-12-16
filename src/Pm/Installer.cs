@@ -45,6 +45,8 @@ namespace HaetaePm
         public int FailAfterPlacing = -1;
         /// <summary>What the backup calls this change (the app knows the display names); null: built from the package.</summary>
         public string Summary;
+        /// <summary>Stops fetching and checking (Prepare only; a change being written is never stopped halfway).</summary>
+        public System.Threading.CancellationToken Cancel;
     }
 
     /// <summary>
@@ -58,15 +60,19 @@ namespace HaetaePm
         {
             var pins = Pins.Load(o.Paths);
             var list = new List<Checked>();
+            // Haetae's fetcher reports progress while it reads: throwing there stops a download partway
+            Action<string> progress = s => { o.Cancel.ThrowIfCancellationRequested(); o.Progress?.Invoke(s); };
             foreach (var step in plan.Steps)
             {
+                o.Cancel.ThrowIfCancellationRequested();
                 var pv = step.Package;
                 var c = new Checked { Step = step };
                 list.Add(c);
                 try
                 {
-                    o.Progress?.Invoke(pv.Title + " " + pv.Version + L.T(" 받아서 검사하는 중…"));
-                    var got = o.Fetch != null ? o.Fetch(pv) : VpmFetch.Get(pv.ForFetch(), new FetchOptions { VccFolder = o.Paths.VccFolder }, o.Progress);
+                    progress(pv.Title + " " + pv.Version + L.T(" 받아서 검사하는 중…"));
+                    var got = o.Fetch != null ? o.Fetch(pv) : VpmFetch.Get(pv.ForFetch(), new FetchOptions { VccFolder = o.Paths.VccFolder }, progress);
+                    o.Cancel.ThrowIfCancellationRequested();
                     c.Zip = got.Zip;
                     c.Sha = VpmFetch.Sha256Hex(got.Zip);
                     c.Report = VpmFetch.Check(pv.ForFetch(), got);
@@ -80,6 +86,7 @@ namespace HaetaePm
                         });
                     if (!c.Report.IsVpm) c.Error = L.T("VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).");
                 }
+                catch (Exception) when (o.Cancel.IsCancellationRequested) { throw new OperationCanceledException(o.Cancel); }
                 catch (Exception e) { c.Error = e.Message; }
             }
             return list;

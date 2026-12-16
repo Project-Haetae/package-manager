@@ -245,25 +245,29 @@ namespace HaetaePm
     {
         public static string FileFor(string url) => Haetae.VpmFetch.Sha256Hex(Encoding.UTF8.GetBytes(url.Trim())).Substring(0, 24) + ".json";
 
-        public static void Refresh(AppPaths paths, IEnumerable<Repository> repos, Action<string> progress, Haetae.FetchOptions options = null)
+        /// <summary>cancel: stops before the next list, or partway through one; a list is only replaced once it is whole.</summary>
+        public static void Refresh(AppPaths paths, IEnumerable<Repository> repos, Action<string> progress, Haetae.FetchOptions options = null, System.Threading.CancellationToken cancel = default)
         {
             Directory.CreateDirectory(paths.ListingsFolder);
             foreach (var r in repos)
             {
+                cancel.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(r.Url)) continue;
                 progress?.Invoke((r.Name ?? r.Url) + L.T(" 목록 받는 중…"));
                 try
                 {
                     var o = options ?? new Haetae.FetchOptions { MaxBytes = Catalog.MaxListing, TimeoutSeconds = 60 };
-                    var bytes = Haetae.VpmFetch.Download(r.Url, o, null);
+                    var bytes = Haetae.VpmFetch.Download(r.Url, o, _ => cancel.ThrowIfCancellationRequested());
                     // must at least be a listing before it replaces anything
                     var node = JsonNode.Parse(Encoding.UTF8.GetString(bytes)) as JsonObject;
                     if (node == null || !(node["packages"] is JsonObject)) throw new InvalidDataException(L.T("저장소 목록 형식이 아닙니다."));
                     var target = Path.Combine(paths.ListingsFolder, FileFor(r.Url));
                     var tmp = target + ".tmp";
+                    cancel.ThrowIfCancellationRequested();
                     File.WriteAllBytes(tmp, bytes);
                     File.Move(tmp, target, true);
                 }
+                catch (Exception) when (cancel.IsCancellationRequested) { throw new OperationCanceledException(cancel); }
                 catch (Exception e) { r.Problems.Add(L.T("목록을 새로 받지 못했습니다: ") + e.Message); }
             }
         }

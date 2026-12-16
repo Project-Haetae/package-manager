@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -105,6 +106,7 @@ namespace HaetaePm.App
         void OnKey(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape && overlay.Asking) { overlay.Close(0); e.Handled = true; }
+            else if (e.Key == Key.Escape && overlay.Cancelable) { overlay.CancelProgress(); e.Handled = true; }
             else if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !overlay.Asking && current != null)
             {
                 if (page != Page.Add) { page = Page.Add; expanded = null; RenderAll(); }
@@ -262,6 +264,13 @@ namespace HaetaePm.App
                 undo.IsEnabled = !busy && !open;
                 undo.Click += async (_, _) => await Undo(last);
                 actions.Children.Add(undo);
+            }
+            if (p.Exists && HasHistory(p))
+            {
+                var hist = Ui.Button(L.T("작업 기록"), "ghost small");
+                ToolTip.SetTip(hist, L.T("이 앱으로 한 설치와 제거, 그리고 백업 폴더"));
+                hist.Click += async (_, _) => await History(p);
+                actions.Children.Add(hist);
             }
             var refresh = Ui.Button(L.T("목록 새로 고침"), "ghost small");
             ToolTip.SetTip(refresh, L.T("저장소에서 최신 패키지 목록을 받아 옵니다"));
@@ -652,9 +661,12 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."));
-                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
-                var files = await Task.Run(() => Installer.Prepare(plan, o));
+                using var stop = new CancellationTokenSource();
+                overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."), stop.Cancel);
+                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)), Cancel = stop.Token };
+                List<Checked> files;
+                try { files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token); }
+                catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
                 var answer = await Dialogs.Review(overlay, plan, files);
                 if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
@@ -710,18 +722,96 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                overlay.Progress(L.T("받아서 검사하는 중"), L.T("설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다."));
+                using var stop = new CancellationTokenSource();
+                overlay.Progress(L.T("받아서 검사하는 중"), L.T("설치하지 않고 검사만 합니다. 받은 파일은 메모리에서만 검사합니다."), stop.Cancel);
                 var plan = new Plan { Target = pv.Name };
                 plan.Steps.Add(new PlanStep { Package = pv, Direct = true, Why = "" });
-                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)) };
-                var files = await Task.Run(() => Installer.Prepare(plan, o));
+                var o = new InstallOptions { Paths = paths, Progress = s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)), Cancel = stop.Token };
+                var files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token);
                 await ReportView.Show(overlay, files[0]);
             }
+            catch (OperationCanceledException) { Toast(L.T("검사를 멈췄습니다.")); }
             finally
             {
                 if (!overlay.Asking) overlay.Close(0);
                 busy = false;
             }
+        }
+
+        /// <summary>
+        /// Runs work that only reads (fetching, checking) and returns as soon as the user stops it. The work itself winds
+        /// down on its own at its next progress report; whatever it still produces is dropped, and it writes nothing after a stop.
+        /// </summary>
+        static async Task<T> Stoppable<T>(Func<T> work, CancellationToken stop)
+        {
+            var task = Task.Run(work);
+            var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (stop.Register(() => stopped.TrySetResult(true)))
+            {
+                if (await Task.WhenAny(task, stopped.Task) != task)
+                {
+                    _ = task.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+                    throw new OperationCanceledException(stop);
+                }
+            }
+            return await task;
+        }
+
+        /// <summary>Whether this project has any backup folder (cheap: no file is read).</summary>
+        bool HasHistory(ProjectState p)
+        {
+            try
+            {
+                var dir = Backups.FolderFor(paths, p);
+                return Directory.Exists(dir) && Directory.EnumerateDirectories(dir).Any();
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>What this app changed in the project, newest first, and where the backups are. Undo stays the last change only.</summary>
+        async Task History(ProjectState p)
+        {
+            if (busy || overlay.Asking) return;
+            var list = await Task.Run(() => Backups.List(paths, p));
+            var last = Backups.Undoable(paths, p, out _);
+            var panel = new StackPanel { Spacing = 6 };
+            panel.Children.Add(Ui.Text(L.T("작업 기록"), "head"));
+            panel.Children.Add(Ui.Text(L.T("이 프로젝트에서 이 앱으로 한 설치와 제거입니다. 바뀌기 전의 파일은 백업 폴더에 있습니다. 되돌리기는 마지막 작업만 됩니다."), "sub", wrap: true));
+            var rows = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            const int max = 50;
+            foreach (var b in list.Take(max))
+            {
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("120,*,Auto"), Margin = new Thickness(0, 6) };
+                var when = b.Time == default ? "" : b.Time.Date == DateTime.Today ? b.Time.ToString("HH:mm") : b.Time.ToString(L.T("M월 d일 HH:mm"));
+                g.Children.Add(Ui.Text(when, "faint"));
+                var what = Ui.Text(b.Summary ?? "", fg: Ui.Ink, wrap: true);
+                Grid.SetColumn(what, 1);
+                g.Children.Add(what);
+                if (last != null && string.Equals(last.Dir, b.Dir, StringComparison.OrdinalIgnoreCase))
+                {
+                    var can = Ui.Text(L.T("되돌릴 수 있음"), "faint", Ui.Good);
+                    can.Margin = new Thickness(10, 0, 0, 0);
+                    Grid.SetColumn(can, 2);
+                    g.Children.Add(can);
+                }
+                rows.Children.Add(new Border { Height = 1, Background = Ui.Line });
+                rows.Children.Add(g);
+            }
+            if (list.Count == 0) rows.Children.Add(Ui.Text(L.T("기록이 없습니다. 백업 폴더에는 이전 버전의 앱이 만든 백업이 있을 수 있습니다."), "faint", wrap: true));
+            if (list.Count > max) rows.Children.Add(Ui.Text(L.T("외 ") + (list.Count - max) + L.T("개는 백업 폴더에 있습니다."), "faint"));
+            panel.Children.Add(rows);
+
+            var foot = new DockPanel();
+            var close = Ui.Button(L.T("닫기"), "primary");
+            close.IsDefault = true;
+            close.Click += (_, _) => overlay.Close(0);
+            DockPanel.SetDock(close, Dock.Right);
+            foot.Children.Add(close);
+            var open = Ui.Button(L.T("백업 폴더 열기"), "ghost");
+            open.HorizontalAlignment = HorizontalAlignment.Left;
+            open.Click += (_, _) => OpenFolder(Backups.FolderFor(paths, p));
+            foot.Children.Add(open);
+            await overlay.Show(panel, 640, foot);
         }
 
         async Task Undo(Backup last)
@@ -755,12 +845,14 @@ namespace HaetaePm.App
             busy = true;
             try
             {
-                overlay.Progress(L.T("저장소 목록 받는 중"), L.T("https로만 받고, 이 앱의 폴더에 저장합니다. VCC의 파일은 바꾸지 않습니다."));
+                using var stop = new CancellationTokenSource();
+                overlay.Progress(L.T("저장소 목록 받는 중"), L.T("https로만 받고, 이 앱의 폴더에 저장합니다. VCC의 파일은 바꾸지 않습니다."), stop.Cancel);
                 var repos = cat.Repos.Where(r => !string.IsNullOrEmpty(r.Url)).ToList();
-                await Task.Run(() => Listings.Refresh(paths, repos, s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s))));
+                await Stoppable(() => { Listings.Refresh(paths, repos, s => Dispatcher.UIThread.Post(() => overlay.ProgressLine(s)), null, stop.Token); return true; }, stop.Token);
                 overlay.Close(1);
                 Toast(L.T("저장소 목록을 새로 받았습니다."));
             }
+            catch (OperationCanceledException) { Toast(L.T("목록 받기를 멈췄습니다. 그 전에 다 받은 목록만 새것으로 바뀌었습니다.")); }
             catch (Exception e)
             {
                 await Dialogs.Message(overlay, L.T("목록을 받지 못했습니다"), new[] { e.Message });

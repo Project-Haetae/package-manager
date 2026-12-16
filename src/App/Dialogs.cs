@@ -6,6 +6,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Haetae;
 
 namespace HaetaePm.App
@@ -25,23 +27,29 @@ namespace HaetaePm.App
         readonly Func<double> height;
         TaskCompletionSource<int> tcs;
         TextBlock progressLine;
+        Action cancel;
+        Button cancelButton;
 
         /// <summary>height: the window's client height (the hidden layer has no size of its own until shown).</summary>
         public Overlay(Func<double> height) { this.height = height; layer.Children.Add(card); }
         public Control Layer => layer;
         /// <summary>A dialog waits for an answer (Esc cancels it); a progress card does not.</summary>
         public bool Asking => layer.IsVisible && tcs != null;
+        /// <summary>A progress card that can be stopped (Esc or its 취소 button).</summary>
+        public bool Cancelable => layer.IsVisible && tcs == null && cancel != null;
 
         /// <summary>footer: stays at the bottom of the card while the body scrolls, so the buttons are never out of sight.</summary>
         public Task<int> Show(Control body, double width = 520, Control footer = null)
         {
             tcs?.TrySetResult(0);
             tcs = new TaskCompletionSource<int>();
+            cancel = null;
             Put(body, width, footer);
             return tcs.Task;
         }
 
-        public void Progress(string title, string note)
+        /// <summary>onCancel: offers 취소 (and Esc), for work that only reads, such as fetching and checking.</summary>
+        public void Progress(string title, string note, Action onCancel = null)
         {
             tcs?.TrySetResult(0);
             tcs = null;
@@ -54,7 +62,25 @@ namespace HaetaePm.App
             progressLine = Ui.Text("", "sub");
             panel.Children.Add(progressLine);
             panel.Children.Add(Ui.Text(note, "faint", wrap: true));
+            cancel = onCancel;
+            cancelButton = null;
+            if (onCancel != null)
+            {
+                cancelButton = Ui.Button(L.T("취소"), "ghost small");
+                cancelButton.HorizontalAlignment = HorizontalAlignment.Right;
+                cancelButton.Click += (_, _) => CancelProgress();
+                panel.Children.Add(cancelButton);
+            }
             Put(panel, 440);
+        }
+
+        public void CancelProgress()
+        {
+            var c = cancel;
+            if (c == null) return;
+            cancel = null;
+            if (cancelButton != null) { cancelButton.IsEnabled = false; cancelButton.Content = L.T("멈추는 중…"); }
+            c();
         }
 
         public void ProgressLine(string s) { if (progressLine != null) progressLine.Text = s; }
@@ -75,6 +101,14 @@ namespace HaetaePm.App
                 card.Child = dock;
             }
             layer.IsVisible = true;
+            // keyboard focus goes into the card, so Enter can't press a button of the page underneath: the default button,
+            // else the first ghost one (취소, the safe choice), else any
+            Dispatcher.UIThread.Post(() =>
+            {
+                var buttons = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyEnabled).ToList();
+                var pick = buttons.FirstOrDefault(b => b.IsDefault) ?? buttons.FirstOrDefault(b => b.Classes.Contains("ghost")) ?? buttons.FirstOrDefault();
+                pick?.Focus();
+            }, DispatcherPriority.Loaded);
         }
 
         public void Close(int result)
@@ -82,6 +116,8 @@ namespace HaetaePm.App
             layer.IsVisible = false;
             card.Child = null;
             progressLine = null;
+            cancel = null;
+            cancelButton = null;
             var t = tcs;
             tcs = null;
             t?.TrySetResult(result);
@@ -99,6 +135,7 @@ namespace HaetaePm.App
             foreach (var l in lines) panel.Children.Add(Ui.Text(l, fg: Ui.Sub, wrap: true));
             var row = Buttons();
             var ok = Ui.Button(L.T("확인"), "primary");
+            ok.IsDefault = true;
             row.Children.Add(ok);
             panel.Children.Add(row);
             ok.Click += (_, _) => ov.Close(1);
@@ -113,6 +150,7 @@ namespace HaetaePm.App
             var row = Buttons();
             var cancel = Ui.Button(L.T("취소"), "ghost");
             var ok = Ui.Button(okText, danger ? "ghost danger" : "primary");
+            ok.IsDefault = !danger;   // Enter never deletes
             row.Children.Add(cancel);
             row.Children.Add(ok);
             panel.Children.Add(row);
@@ -166,6 +204,7 @@ namespace HaetaePm.App
             var cancel = Ui.Button(L.T("취소"), "ghost");
             var install = Ui.Button(plan.Steps.Count > 1 ? L.T("패키지 ") + plan.Steps.Count + L.T("개 설치") : L.T("설치"), "primary");
             install.IsEnabled = !anyError && accept == null;
+            install.IsDefault = install.IsEnabled;   // not when 위험 asks for the box: that stays a deliberate click
             if (accept != null) accept.IsCheckedChanged += (_, _) => install.IsEnabled = accept.IsChecked == true;
             row.Children.Add(cancel);
             row.Children.Add(install);

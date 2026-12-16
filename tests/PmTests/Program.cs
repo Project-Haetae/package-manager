@@ -42,6 +42,7 @@ static class Program
             Run("plan: update several at once", PlanMany);
             Run("undo the last change, and undo the undo", Undo);
             Run("every string of the app has Japanese", Japanese);
+            Run("stop while fetching: nothing kept, nothing written", Stop);
         }
         finally
         {
@@ -87,6 +88,42 @@ static class Program
             Ok(L.T("되돌리기") == "되돌리기", "Korean stays Korean");
         }
         finally { Loc.Current = keep; }
+    }
+
+    static void Stop()
+    {
+        var paths = new AppPaths { DataFolder = Path.Combine(root, "stop-data"), VccFolder = Path.Combine(root, "no-vcc") };
+        var pv = new PackageVersion { Name = "com.example.stop", Version = SemVer.Parse("1.0.0"), Zip = "https://example.invalid/stop.zip" };
+        var plan = new Plan { Target = pv.Name };
+        plan.Steps.Add(new PlanStep { Package = pv, Direct = true });
+
+        // stopped during the fetch: Prepare gives up with OperationCanceledException instead of a result
+        var cts = new System.Threading.CancellationTokenSource();
+        var o = new InstallOptions { Paths = paths, Cancel = cts.Token, Fetch = _ => { cts.Cancel(); return new VpmFetch.Got { Zip = new byte[0] }; } };
+        bool threw = false;
+        try { Installer.Prepare(plan, o); } catch (OperationCanceledException) { threw = true; }
+        Ok(threw, "Prepare stops");
+
+        // a failure while stopped is a stop, not a package error
+        cts = new System.Threading.CancellationTokenSource();
+        o = new InstallOptions { Paths = paths, Cancel = cts.Token, Fetch = _ => { cts.Cancel(); throw new IOException("connection reset"); } };
+        threw = false;
+        try { Installer.Prepare(plan, o); } catch (OperationCanceledException) { threw = true; }
+        Ok(threw, "an error after a stop is still a stop");
+
+        // not stopped: a fetch error stays the package's error
+        o = new InstallOptions { Paths = paths, Fetch = _ => throw new IOException("connection reset") };
+        var r = Installer.Prepare(plan, o);
+        Ok(r.Count == 1 && r[0].Error == "connection reset", "error kept when not stopped");
+
+        // lists: stopped before the first one, nothing is written
+        cts = new System.Threading.CancellationTokenSource();
+        cts.Cancel();
+        threw = false;
+        try { Listings.Refresh(paths, new[] { new Repository { Name = "x", Url = "https://example.invalid/index.json" } }, null, null, cts.Token); }
+        catch (OperationCanceledException) { threw = true; }
+        Ok(threw, "Refresh stops");
+        Ok(!Directory.Exists(paths.ListingsFolder) || !Directory.EnumerateFiles(paths.ListingsFolder).Any(), "no list written");
     }
 
     /// <summary>Reads this PC's VCC data (read only) and prints counts, to see real listings parse.</summary>

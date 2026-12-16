@@ -60,6 +60,7 @@ namespace HaetaePm.App
             }
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var close = Ui.Button(L.T("닫기"), "primary");
+            close.IsDefault = true;
             close.Click += (_, _) => ov.Close(0);
             row.Children.Add(close);
             return ov.Show(panel, 860, row);
