@@ -60,7 +60,7 @@ namespace HaetaePm
                 if (name == null || !Haetae.VpmManifest.NameRx.IsMatch(name) || name.Contains("..") || !SemVer.TryParse(Catalog.Str(o, "version"), out v))
                 { problem = L.T("package.json의 이름이나 버전이 올바르지 않습니다: ") + folder; return null; }
                 if (Haetae.VpmManifest.IsOfficialName(name))
-                { problem = L.T("VRChat 공식 이름(") + name + L.T(")을 쓰는 패키지를 건너뛰었습니다. 공식 패키지는 VRChat 저장소에서만 받습니다."); return null; }
+                { problem = Catalog.ProtectedNameNote(name); return null; }
                 var pv = new PackageVersion
                 {
                     Name = name, Version = v, Repo = repo, LocalFolder = Key(folder),

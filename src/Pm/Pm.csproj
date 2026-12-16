@@ -12,8 +12,8 @@
     <NoWarn>$(NoWarn);CS0162;CS0168;CS0219;CS0414;CS0649;CS8632</NoWarn>
   </PropertyGroup>
   <PropertyGroup>
-    <HaetaeCoreSub>$(MSBuildThisFileDirectory)..\..\external\haetae\Packages\com.haetae.editor\Editor\Core</HaetaeCoreSub>
-    <HaetaeCoreNext>$(MSBuildThisFileDirectory)..\..\..\pkgcheck\Packages\com.haetae.editor\Editor\Core</HaetaeCoreNext>
+    <HaetaeCoreSub>$(MSBuildThisFileDirectory)..\..\external\haetae\Packages\dev.rerac.haetae\Editor\Core</HaetaeCoreSub>
+    <HaetaeCoreNext>$(MSBuildThisFileDirectory)..\..\..\pkgcheck\Packages\dev.rerac.haetae\Editor\Core</HaetaeCoreNext>
     <HaetaeCore Condition="'$(HaetaeCore)' == '' And Exists('$(HaetaeCoreSub)')">$(HaetaeCoreSub)</HaetaeCore>
     <HaetaeCore Condition="'$(HaetaeCore)' == '' And Exists('$(HaetaeCoreNext)')">$(HaetaeCoreNext)</HaetaeCore>
   </PropertyGroup>

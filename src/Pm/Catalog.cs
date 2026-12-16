@@ -201,10 +201,10 @@ namespace HaetaePm
                         Note(repo, L.T("이름이나 버전이 올바르지 않은 항목을 건너뛰었습니다."));
                         continue;
                     }
-                    // A package with VRChat's own name is taken only from VRChat's listings.
-                    if (!repo.Official && Haetae.VpmManifest.IsOfficialName(name))
+                    // A package with VRChat's own name is taken only from VRChat's listings, and Haetae only from Haetae's.
+                    if (Haetae.VpmManifest.IsOfficialName(name) && !Haetae.VpmManifest.ListingOwnsName(repo.Url, repo.Official, name))
                     {
-                        Note(repo, L.T("VRChat 공식 이름(") + name + L.T(")을 쓰는 패키지를 건너뛰었습니다. 공식 패키지는 VRChat 저장소에서만 받습니다."));
+                        Note(repo, ProtectedNameNote(name));
                         continue;
                     }
                     var pv = new PackageVersion
@@ -243,6 +243,11 @@ namespace HaetaePm
                 if (repos.Count > 1) SharedNames[kv.Key] = repos;
             }
         }
+
+        /// <summary>Why a package with a protected name (VRChat's, Unity's, Haetae's) was not taken from where it was found.</summary>
+        internal static string ProtectedNameNote(string name) => Haetae.VpmManifest.IsHaetaeName(name)
+            ? L.T("Haetae의 이름(") + name + L.T(")을 쓰는 패키지를 건너뛰었습니다. Haetae는 ") + Haetae.VpmManifest.HaetaeListing + L.T("에서만 받습니다.")
+            : L.T("VRChat 공식 이름(") + name + L.T(")을 쓰는 패키지를 건너뛰었습니다. 공식 패키지는 VRChat 저장소에서만 받습니다.");
 
         internal static string Str(JsonObject o, string key)
         {

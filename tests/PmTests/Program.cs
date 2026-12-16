@@ -727,6 +727,23 @@ static class Program
         Ok(c.Versions("com.vrchat.base").Count == 0, "VRChat name from a user repo is skipped");
         Ok(c.Versions("com.test.ok").Count == 1, "others kept");
         Ok(c.Repos[0].Problems.Any(x => x.Contains("com.vrchat.base")), "the skip is reported");
+
+        // Haetae's name: only from Haetae's own listing, not from any other (VRChat's curated one included); its old name from none
+        var h = new Fake();
+        h.Add("dev.rerac.haetae", "9.0.0", Pkg("dev.rerac.haetae", "9.0.0"));
+        h.Add("com.haetae.editor", "9.0.0", Pkg("com.haetae.editor", "9.0.0"));
+        foreach (var (url, official) in new[] { ("https://example.invalid/test.json", false), ("https://example.invalid/test.json", true), ("https://haetae.rerac.dev.evil.example/index.json", false) })
+        {
+            var other = new Catalog();
+            other.AddListingText(h.Listing("x"), "Other", url, official);
+            other.Finish();
+            Ok(other.Versions("dev.rerac.haetae").Count == 0 && other.Repos[0].Problems.Any(x => x.Contains("haetae.rerac.dev")), "Haetae's name skipped from " + url + (official ? " (built-in)" : ""));
+        }
+        var own = new Catalog();
+        own.AddListingText(h.Listing("x"), "Project Haetae", "https://haetae.rerac.dev/index.json", false);
+        own.Finish();
+        Ok(own.Versions("dev.rerac.haetae").Count == 1, "Haetae from haetae.rerac.dev is taken");
+        Ok(own.Versions("com.haetae.editor").Count == 0, "Haetae's old name is taken from nowhere");
     }
 
     static void PlanFresh()
