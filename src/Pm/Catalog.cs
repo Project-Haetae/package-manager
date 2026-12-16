@@ -228,6 +228,7 @@ namespace HaetaePm
         public readonly List<string> Projects = new List<string>();
         public readonly List<Repo> Repos = new List<Repo>();
         public bool Found;
+        public string DefaultProjectPath;
 
         public static VccSettings Read(AppPaths paths)
         {
@@ -242,6 +243,7 @@ namespace HaetaePm
                 var root = JsonNode.Parse(File.ReadAllText(file, Encoding.UTF8)) as JsonObject;
                 if (root == null) return s;
                 s.Found = true;
+                if (root["defaultProjectPath"] is JsonValue dp && dp.TryGetValue(out string dps) && !string.IsNullOrWhiteSpace(dps)) s.DefaultProjectPath = dps;
                 if (root["userProjects"] is JsonArray projects)
                     foreach (var p in projects) if (p is JsonValue v && v.TryGetValue(out string path) && !string.IsNullOrWhiteSpace(path)) s.Projects.Add(path);
                 var reposDir = Path.GetFullPath(Path.Combine(paths.VccFolder, "Repos"));

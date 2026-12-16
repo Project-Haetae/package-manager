@@ -59,8 +59,8 @@ namespace HaetaePm.App
             var projHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(16, 0, 12, 4) };
             projHead.Children.Add(Ui.Text(L.T("프로젝트"), "label"));
             var add = Ui.Button(L.T("+ 추가"), "link");
-            add.Click += async (_, _) => await AddProject();
-            ToolTip.SetTip(add, L.T("Unity 프로젝트 폴더를 직접 추가합니다"));
+            add.Click += async (_, _) => await ChooseAdd();
+            ToolTip.SetTip(add, L.T("새 프로젝트를 만들거나, 있는 프로젝트를 추가합니다"));
             Grid.SetColumn(add, 1);
             projHead.Children.Add(add);
 
@@ -323,12 +323,15 @@ namespace HaetaePm.App
             s.Children.Add(new TextBlock { Text = loaded ? L.T("프로젝트가 없습니다") : L.T("불러오는 중…"), FontSize = 18, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center });
             if (loaded)
             {
-                s.Children.Add(new TextBlock { Text = L.T("VCC에 추가한 Unity 프로젝트가 자동으로 나옵니다. 다른 프로젝트는 직접 추가할 수 있습니다."), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Ui.Sub });
-                var b = Ui.Button(L.T("프로젝트 추가…"), "primary");
-                b.HorizontalAlignment = HorizontalAlignment.Center;
-                b.Margin = new Thickness(0, 8, 0, 0);
+                s.Children.Add(new TextBlock { Text = L.T("VCC에 추가한 Unity 프로젝트가 자동으로 나옵니다. 새로 만들거나, 다른 프로젝트를 직접 추가할 수도 있습니다."), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = Ui.Sub });
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+                var mk = Ui.Button(L.T("새 프로젝트 만들기"), "primary");
+                mk.Click += async (_, _) => await CreateProject();
+                var b = Ui.Button(L.T("프로젝트 추가…"), "ghost");
                 b.Click += async (_, _) => await AddProject();
-                s.Children.Add(b);
+                row.Children.Add(mk);
+                row.Children.Add(b);
+                s.Children.Add(row);
             }
             return s;
         }
@@ -1306,6 +1309,126 @@ namespace HaetaePm.App
                 await Dialogs.Message(overlay, L.T("백업을 만들지 못했습니다"), new[] { e.Message });
             }
             finally { busy = false; RenderAll(); }
+        }
+
+        async Task ChooseAdd()
+        {
+            if (busy || overlay.Asking) return;
+            var body = new StackPanel { Spacing = 8 };
+            body.Children.Add(Ui.Text(L.T("프로젝트 추가"), "head"));
+            body.Children.Add(Ui.Text(L.T("새 VRChat 프로젝트를 만들거나, 컴퓨터에 있는 Unity 프로젝트를 목록에 추가합니다."), "sub", wrap: true));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+            var no = Ui.Button(L.T("취소"), "ghost");
+            var have = Ui.Button(L.T("있는 프로젝트 추가"), "ghost");
+            var mk = Ui.Button(L.T("새 프로젝트 만들기"), "primary");
+            no.Click += (_, _) => overlay.Close(0);
+            have.Click += (_, _) => overlay.Close(1);
+            mk.Click += (_, _) => overlay.Close(2);
+            row.Children.Add(no);
+            row.Children.Add(have);
+            row.Children.Add(mk);
+            var a = await overlay.Show(body, 520, row);
+            if (a == 1) await AddProject();
+            else if (a == 2) await CreateProject();
+        }
+
+        string NewProjectFolderFile => Path.Combine(paths.DataFolder, "new-project-folder.txt");
+
+        string NewProjectFolder()
+        {
+            try { var t = File.Exists(NewProjectFolderFile) ? File.ReadAllText(NewProjectFolderFile).Trim() : null; if (!string.IsNullOrEmpty(t)) return t; } catch (Exception) { }
+            var v = VccSettings.Read(paths).DefaultProjectPath;
+            if (!string.IsNullOrEmpty(v)) return v;
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VRChat Projects");
+        }
+
+        async Task CreateProject()
+        {
+            if (busy || overlay.Asking) return;
+            string name = "", parent = NewProjectFolder();
+            var kind = NewProject.Kind.World;
+            while (true)
+            {
+                var box = new TextBox { Text = name, Watermark = L.T("프로젝트 이름"), MinWidth = 460 };
+                var world = new RadioButton { Content = L.T("월드"), GroupName = "newkind", IsChecked = kind == NewProject.Kind.World };
+                var avatar = new RadioButton { Content = L.T("아바타"), GroupName = "newkind", IsChecked = kind == NewProject.Kind.Avatar };
+                var body = new StackPanel { Spacing = 8 };
+                body.Children.Add(Ui.Text(L.T("새 프로젝트 만들기"), "head"));
+                body.Children.Add(Ui.Text(L.T("VRChat SDK는 프로젝트를 만든 뒤에 다른 패키지처럼 검사하고 설치합니다."), "sub", wrap: true));
+                var kinds = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(0, 4, 0, 0) };
+                kinds.Children.Add(world);
+                kinds.Children.Add(avatar);
+                body.Children.Add(kinds);
+                body.Children.Add(box);
+                var whereRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+                var change = Ui.Button(L.T("바꾸기"), "link");
+                DockPanel.SetDock(change, Dock.Right);
+                whereRow.Children.Add(change);
+                var where = Ui.Text(L.T("위치: ") + parent, "faint");
+                where.TextTrimming = TextTrimming.PrefixCharacterEllipsis;  // the end of a path says the most
+                change.Margin = new Thickness(12, 0, 0, 0);
+                whereRow.Children.Add(where);
+                body.Children.Add(whereRow);
+                change.Click += async (_, _) =>
+                {
+                    var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = L.T("새 프로젝트를 둘 폴더 고르기"), AllowMultiple = false });
+                    var f = picked.FirstOrDefault()?.TryGetLocalPath();
+                    if (!string.IsNullOrEmpty(f)) { parent = f; where.Text = L.T("위치: ") + parent; }
+                };
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+                var no = Ui.Button(L.T("취소"), "ghost");
+                var go = Ui.Button(L.T("만들기"), "primary");
+                go.IsDefault = true;
+                no.Click += (_, _) => overlay.Close(0);
+                go.Click += (_, _) => overlay.Close(1);
+                row.Children.Add(no);
+                row.Children.Add(go);
+                var shown = overlay.Show(body, 560, row);
+                Dispatcher.UIThread.Post(() => box.Focus(), DispatcherPriority.Input);
+                var answer = await shown;
+                name = box.Text ?? "";
+                kind = avatar.IsChecked == true ? NewProject.Kind.Avatar : NewProject.Kind.World;
+                if (answer != 1) return;
+                var problem = NewProject.NameProblem(name);
+                if (problem == null && Directory.Exists(Path.Combine(parent, name))) problem = L.T("같은 이름의 폴더가 이미 있습니다: ") + Path.Combine(parent, name);
+                if (problem == null) break;
+                await Dialogs.Message(overlay, L.T("만들 수 없습니다"), new[] { problem });
+            }
+
+            NewProject.Made made;
+            try
+            {
+                string unity = null;
+                if (NewProject.Template(paths, kind) == null)
+                    unity = (await Task.Run(() => UnityEditors.All())).Select(e => e.Version).Where(v => v.StartsWith("2022.3.")).OrderByDescending(v => v, Comparer<string>.Create(CompareUnity)).FirstOrDefault();
+                var k = kind; var pa = parent; var na = name;
+                made = await Task.Run(() => NewProject.Create(paths, k, pa, na, unity));
+                try { Directory.CreateDirectory(paths.DataFolder); File.WriteAllText(NewProjectFolderFile, parent); } catch (Exception) { }
+            }
+            catch (Exception e)
+            {
+                await Dialogs.Message(overlay, L.T("프로젝트를 만들지 못했습니다"), new[] { e.Message });
+                return;
+            }
+            Projects.Add(paths, made.Path);
+            page = Page.Installed;
+            expanded = null;
+            await LoadAll(made.Path);
+            Toast(L.T("프로젝트를 만들었습니다: ") + name + (made.FromTemplate ? "" : L.T("  (VCC 템플릿이 없어 기본 설정으로 만들었습니다. 나머지 설정은 Unity가 처음 열 때 만듭니다.)")));
+            var sdk = NewProject.Sdk(kind);
+            if (cat.Versions(sdk).Any())
+                await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [sdk] = null }, L.T("새 프로젝트에 SDK 설치: "));
+            else
+                await Dialogs.Message(overlay, L.T("SDK를 찾지 못했습니다"), new[] { L.T("저장소 목록에 VRChat SDK가 없습니다. '목록 새로 고침' 뒤에 '추가하기'에서 설치하세요.") });
+        }
+
+        /// <summary>2022.3.22f1 against 2022.3.9f1, by numbers.</summary>
+        static int CompareUnity(string a, string b)
+        {
+            var x = System.Text.RegularExpressions.Regex.Matches(a, @"\d+").Select(m => int.Parse(m.Value)).ToArray();
+            var y = System.Text.RegularExpressions.Regex.Matches(b, @"\d+").Select(m => int.Parse(m.Value)).ToArray();
+            for (int i = 0; i < Math.Min(x.Length, y.Length); i++) if (x[i] != y[i]) return x[i].CompareTo(y[i]);
+            return x.Length.CompareTo(y.Length);
         }
 
         async Task AddProject()

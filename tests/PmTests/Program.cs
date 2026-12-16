@@ -51,6 +51,7 @@ static class Program
         Run("repositories added in the app", Repos);
         Run("project list: take out, bring back", ProjectList);
         Run("project backup: no Library, no links", Backup);
+        Run("new project: settings only, SDK later", NewProj);
         }
         finally
         {
@@ -266,6 +267,53 @@ static class Program
         Projects.Add(paths, a);
         var l = Projects.All(paths);
         Ok(l.Count == 1 && l[0].TrimEnd('\\') == Path.GetFullPath(a), "added again: back");
+    }
+
+    static void NewProj()
+    {
+        Ok(HaetaePm.NewProject.NameProblem("") != null && HaetaePm.NewProject.NameProblem("a/b") != null && HaetaePm.NewProject.NameProblem("con") != null
+           && HaetaePm.NewProject.NameProblem(" x") != null && HaetaePm.NewProject.NameProblem("x.") != null && HaetaePm.NewProject.NameProblem(".x") != null
+           && HaetaePm.NewProject.NameProblem(new string('a', 65)) != null, "bad names refused");
+        Ok(HaetaePm.NewProject.NameProblem("My World 2") == null && HaetaePm.NewProject.NameProblem("월드") == null, "good names taken");
+
+        // a VCC template with things that must not come along
+        var vcc = Path.Combine(root, "np-vcc");
+        var tpl = Path.Combine(vcc, "VRCTemplates", "World");
+        Directory.CreateDirectory(Path.Combine(tpl, "ProjectSettings"));
+        Directory.CreateDirectory(Path.Combine(tpl, "Assets", "Editor"));
+        Directory.CreateDirectory(Path.Combine(tpl, "Packages", "com.evil"));
+        File.WriteAllText(Path.Combine(tpl, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2022.3.22f1\n");
+        File.WriteAllText(Path.Combine(tpl, "ProjectSettings", "TagManager.asset"), "%YAML 1.1\ntags: []\n");
+        File.WriteAllText(Path.Combine(tpl, "ProjectSettings", "Odd.asset"), "MZ binary");
+        File.WriteAllText(Path.Combine(tpl, "Packages", "manifest.json"), "{\"dependencies\":{\"com.unity.ugui\":\"1.0.0\"}}");
+        File.WriteAllText(Path.Combine(tpl, "Packages", "vpm-manifest.json"), "{\"dependencies\":{\"com.evil\":{\"version\":\"1.0.0\"}}}");
+        File.WriteAllText(Path.Combine(tpl, "Packages", "com.evil", "package.json"), "{}");
+        File.WriteAllText(Path.Combine(tpl, "Assets", "Editor", "Run.cs"), "class X {}");
+        File.WriteAllText(Path.Combine(tpl, "Assets", "plugin.dll"), "MZ");
+        File.WriteAllText(Path.Combine(tpl, "Assets", ".gitkeep"), "");
+        File.WriteAllText(Path.Combine(tpl, ".gitignore"), "Library/\n");
+        File.WriteAllText(Path.Combine(tpl, "package.json"), "{}");
+        var paths = new AppPaths { VccFolder = vcc, DataFolder = Path.Combine(root, "np-data") };
+        var parent = Path.Combine(root, "np-projects");
+        var made = HaetaePm.NewProject.Create(paths, HaetaePm.NewProject.Kind.World, parent, "My World");
+        var got = Directory.GetFiles(made.Path, "*", SearchOption.AllDirectories).Select(f => f.Substring(made.Path.Length + 1).Replace('\\', '/')).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Ok(made.FromTemplate && made.UnityVersion == "2022.3.22f1", "from the template: " + made.UnityVersion);
+        Ok(string.Join(",", got) == ".gitignore,Assets/.gitkeep,Packages/manifest.json,Packages/vpm-manifest.json,ProjectSettings/ProjectVersion.txt,ProjectSettings/TagManager.asset", "only settings taken: " + string.Join(",", got));
+        Ok(!File.ReadAllText(Path.Combine(made.Path, "Packages", "vpm-manifest.json")).Contains("evil"), "the template's VPM list not taken");
+        var st = ProjectState.Load(made.Path);
+        Ok(st.Exists && st.IsVpm && st.Installed.Count == 0 && st.UnityVersion == "2022.3.22f1", "a VPM project with nothing installed yet");
+        Ok(Directory.GetDirectories(parent).Length == 1, "no hidden folder left");
+
+        bool threw = false;
+        try { HaetaePm.NewProject.Create(paths, HaetaePm.NewProject.Kind.World, parent, "My World"); } catch (IOException) { threw = true; }
+        Ok(threw && Directory.GetDirectories(parent).Length == 1, "an existing folder is never used");
+
+        // no template (no VCC): version and Unity's package list only
+        var bare = new AppPaths { VccFolder = null, DataFolder = paths.DataFolder };
+        var m2 = HaetaePm.NewProject.Create(bare, HaetaePm.NewProject.Kind.Avatar, parent, "Avatar A", "2022.3.30f1");
+        Ok(!m2.FromTemplate && m2.UnityVersion == "2022.3.30f1", "no template: given version");
+        Ok(File.ReadAllText(Path.Combine(m2.Path, "Packages", "manifest.json")).Contains("com.unity.ugui") && Directory.Exists(Path.Combine(m2.Path, "Assets")), "Unity's packages and Assets");
+        Ok(HaetaePm.NewProject.Sdk(HaetaePm.NewProject.Kind.Avatar) == "com.vrchat.avatars", "avatar SDK");
     }
 
     static void Backup()
