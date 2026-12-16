@@ -236,7 +236,8 @@ namespace HaetaePm.App
             foreach (var m in plan.Moved) panel.Children.Add(Ui.Text("· " + m, fg: Ui.Warn, wrap: true));
             foreach (var n in plan.Notes) panel.Children.Add(Ui.Text("· " + n, "faint", wrap: true));
 
-            // old files the packages ask to remove: nothing goes unless ticked, and what goes is kept in the backup
+            // old files the packages ask to remove: ticked from the start (left in, they usually clash with the new package),
+            // only safe paths are offered at all, and what goes is kept in the backup
             if (plan.Legacy.Count > 0 && legacyPicked != null)
             {
                 var box = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 0) };
@@ -247,8 +248,9 @@ namespace HaetaePm.App
                     var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
                     line.Children.Add(Ui.Text(item.Path + (item.Folder ? "/" : "")));
                     line.Children.Add(Ui.Text(item.From, "faint"));
-                    var tick = new CheckBox { Content = line, IsChecked = false };
+                    var tick = new CheckBox { Content = line, IsChecked = true };
                     var rel = item.Path;
+                    if (!legacyPicked.Contains(rel)) legacyPicked.Add(rel);
                     tick.IsCheckedChanged += (_, _) => { if (tick.IsChecked == true) { if (!legacyPicked.Contains(rel)) legacyPicked.Add(rel); } else legacyPicked.Remove(rel); };
                     box.Children.Add(tick);
                 }
