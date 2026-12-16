@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Package manager engine. Haetae's checker (pkgcheck Core) is compiled in from its sources, not copied,
-       so a rule fixed there is fixed here too. -->
+  <!-- Package manager engine. Haetae's checker (Haetae Core) is compiled in from its sources, not copied,
+       so a rule fixed there is fixed here too. It comes from the submodule external/haetae; a checkout of
+       Haetae next to this one (../pkgcheck) works too, and /p:HaetaeCore=<folder> names any other. -->
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -10,7 +11,16 @@
     <RootNamespace>HaetaePm</RootNamespace>
     <NoWarn>$(NoWarn);CS0162;CS0168;CS0219;CS0414;CS0649;CS8632</NoWarn>
   </PropertyGroup>
+  <PropertyGroup>
+    <HaetaeCoreSub>$(MSBuildThisFileDirectory)..\..\external\haetae\Packages\com.haetae.editor\Editor\Core</HaetaeCoreSub>
+    <HaetaeCoreNext>$(MSBuildThisFileDirectory)..\..\..\pkgcheck\Packages\com.haetae.editor\Editor\Core</HaetaeCoreNext>
+    <HaetaeCore Condition="'$(HaetaeCore)' == '' And Exists('$(HaetaeCoreSub)')">$(HaetaeCoreSub)</HaetaeCore>
+    <HaetaeCore Condition="'$(HaetaeCore)' == '' And Exists('$(HaetaeCoreNext)')">$(HaetaeCoreNext)</HaetaeCore>
+  </PropertyGroup>
+  <Target Name="NeedHaetaeCore" BeforeTargets="BeforeBuild" Condition="'$(HaetaeCore)' == '' Or !Exists('$(HaetaeCore)')">
+    <Error Text="Haetae Core was not found. Clone with --recursive, or run: git submodule update --init" />
+  </Target>
   <ItemGroup>
-    <Compile Include="..\..\..\pkgcheck\Packages\com.haetae.editor\Editor\Core\*.cs" LinkBase="HaetaeCore" />
+    <Compile Include="$(HaetaeCore)\*.cs" LinkBase="HaetaeCore" Condition="'$(HaetaeCore)' != ''" />
   </ItemGroup>
 </Project>
