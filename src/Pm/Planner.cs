@@ -123,6 +123,24 @@ namespace HaetaePm
             return plan;
         }
 
+        /// <summary>
+        /// What the project asks for but doesn't have (a project from git, a deleted folder): each package in
+        /// vpm-manifest.json without its folder, at exactly the locked version, and any dependency of an installed
+        /// package that is not there at all. Never a different version than the locked one: if no repository has
+        /// it, the plan says so instead of picking another.
+        /// </summary>
+        public static Dictionary<string, SemVer> Missing(ProjectState proj)
+        {
+            var t = new Dictionary<string, SemVer>(StringComparer.Ordinal);
+            foreach (var p in proj.Installed.Values)
+                if (p.MissingFolder) t[p.Name] = p.Version;
+            foreach (var p in proj.Installed.Values)
+                if (!p.MissingFolder)
+                    foreach (var d in p.Deps.Keys)
+                        if (!proj.Installed.ContainsKey(d) && Haetae.VpmManifest.NameRx.IsMatch(d)) t[d] = null;
+            return t;
+        }
+
         public static Plan ForRemove(ProjectState proj, string name)
         {
             var plan = new Plan { Target = name, Remove = true };

@@ -43,6 +43,7 @@ static class Program
             Run("undo the last change, and undo the undo", Undo);
             Run("every string of the app has Japanese", Japanese);
             Run("stop while fetching: nothing kept, nothing written", Stop);
+        Run("missing packages: exactly the locked versions", Missing);
         }
         finally
         {
@@ -90,6 +91,33 @@ static class Program
         finally { Loc.Current = keep; }
     }
 
+    static void Missing()
+    {
+        var f = Standard();
+        // a project from git: a's folder is there, b (locked at 1.0.0) is not; c's dependency was never in the manifest
+        var path = NewProject(installed: new[] { ("com.test.a", "1.0.0", "{\"com.test.b\":\"1.0.0\"}"), ("com.test.b", "1.0.0", (string)null) });
+        Directory.Delete(Path.Combine(path, "Packages", "com.test.b"), true);
+        var proj = ProjectState.Load(path);
+        var m = Planner.Missing(proj);
+        Ok(m.Count == 1 && m["com.test.b"]?.ToString() == "1.0.0", "b at its locked version: " + string.Join(", ", m.Select(x => x.Key + " " + x.Value)));
+        var plan = Planner.ForInstall(f.Catalog(), proj, m);
+        Ok(plan.Ok && plan.Steps.Count == 1 && plan.Steps[0].Package.Version.ToString() == "1.0.0", "1.0.0, not the newer 1.1.0: " + string.Join("; ", plan.Errors));
+        Installer.Apply(proj, plan, Installer.Prepare(plan, Opts(f)), Opts(f));
+        Ok(File.Exists(Path.Combine(path, "Packages", "com.test.b", "package.json")), "b is back");
+        Ok(Planner.Missing(ProjectState.Load(path)).Count == 0, "nothing missing afterwards");
+
+        // a locked version no repository has: say so, never take another
+        var path2 = NewProject(installed: ("com.test.b", "1.0.5", null));
+        Directory.Delete(Path.Combine(path2, "Packages", "com.test.b"), true);
+        var proj2 = ProjectState.Load(path2);
+        var plan2 = Planner.ForInstall(f.Catalog(), proj2, Planner.Missing(proj2));
+        Ok(!plan2.Ok && plan2.Errors.Any(e => e.Contains("1.0.5")), "locked 1.0.5 not found is an error: " + string.Join("; ", plan2.Errors));
+
+        // a dependency of an installed package that is not in the manifest at all
+        var path3 = NewProject(installed: ("com.test.c", "1.0.0", "{\"com.test.b\":\">=1.1.0\"}"));
+        var m3 = Planner.Missing(ProjectState.Load(path3));
+        Ok(m3.Count == 1 && m3.ContainsKey("com.test.b") && m3["com.test.b"] == null, "c's dependency b, newest that fits");
+    }
     static void Stop()
     {
         var paths = new AppPaths { DataFolder = Path.Combine(root, "stop-data"), VccFolder = Path.Combine(root, "no-vcc") };

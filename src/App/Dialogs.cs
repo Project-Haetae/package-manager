@@ -260,7 +260,7 @@ namespace HaetaePm.App
             }
             var names = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             names.Children.Add(Ui.Text(pv.Title, bold: true));
-            names.Children.Add(Ui.Text(f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : L.T("새로 설치  ") + pv.Version, "sub"));
+            names.Children.Add(Ui.Text(f.Step.Replaces?.MissingFolder == true ? L.T("빠진 것 다시 받기  ") + pv.Version : f.Step.Replaces?.Version != null ? f.Step.Replaces.Version + "  →  " + pv.Version : L.T("새로 설치  ") + pv.Version, "sub"));
             title.Children.Add(names);
             body.Children.Add(title);
             if (!string.IsNullOrEmpty(f.Step.Why) && f.Step.Why != L.T("선택한 패키지")) body.Children.Add(Ui.Text(f.Step.Why, "faint"));

@@ -264,6 +264,30 @@ namespace HaetaePm.App
                     Child = Ui.Text(warn, fg: Ui.Warn, wrap: true),
                 });
 
+            // packages the manifest asks for but the folder lacks (a project from git, a deleted folder)
+            var missing = p.Exists && p.Problem == null ? Planner.Missing(p) : null;
+            if (missing != null && missing.Count > 0)
+            {
+                var bar = new DockPanel();
+                var get = Ui.Button(L.T("빠진 패키지 받기"), "primary small");
+                get.IsEnabled = !busy && !open;
+                get.VerticalAlignment = VerticalAlignment.Center;
+                get.Margin = new Thickness(12, 0, 0, 0);
+                get.Click += async (_, _) => await Install(Planner.Missing(current), L.T("빠진 패키지 받기: "));
+                DockPanel.SetDock(get, Dock.Right);
+                bar.Children.Add(get);
+                var words = new StackPanel { Spacing = 2 };
+                words.Children.Add(Ui.Text(L.T("vpm-manifest.json에 적혀 있지만 폴더가 없는 패키지가 ") + missing.Count + L.T("개 있습니다."), fg: Ui.Warn, bold: true, wrap: true));
+                words.Children.Add(Ui.Text(string.Join(", ", missing.Select(m => (cat.Versions(m.Key).FirstOrDefault()?.Title ?? m.Key) + (m.Value != null ? " " + m.Value : "")))
+                    + L.T(" · 적힌 버전 그대로 받고, 설치 전에 검사합니다."), "sub", wrap: true));
+                bar.Children.Add(words);
+                head.Children.Add(new Border
+                {
+                    Background = Ui.WarnSoft, BorderBrush = Ui.Warn, BorderThickness = new Thickness(3, 0, 0, 0),
+                    Padding = new Thickness(12, 8), Margin = new Thickness(0, 10, 0, 0), Child = bar,
+                });
+            }
+
             // tabs, with the actions for the tab on the right
             var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(0, 16, 0, 0) };
             tabs.Children.Add(Tab(L.T("설치됨"), p.Installed.Count, Page.Installed, 0));
@@ -661,7 +685,7 @@ namespace HaetaePm.App
             catch (Exception) { }
         }
 
-        async Task Install(Dictionary<string, SemVer> targets)
+        async Task Install(Dictionary<string, SemVer> targets, string summary = null)
         {
             var p = current;
             if (p == null || busy) return;
@@ -708,6 +732,7 @@ namespace HaetaePm.App
                 }
                 if (answer == 0) return;
                 o.AcceptHigh = answer == 2;
+                if (summary != null) o.Summary = summary + string.Join(", ", files.Select(f => f.Step.Package.Title + " " + f.Step.Package.Version));
                 overlay.Progress(L.T("설치하는 중"), L.T("실패하면 프로젝트를 설치 전 상태로 되돌립니다."));
                 var fresh = ProjectState.Load(p.Path);
                 await Task.Run(() => Installer.Apply(fresh, plan, files, o));
