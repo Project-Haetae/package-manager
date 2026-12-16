@@ -502,6 +502,19 @@ static class Program
         var cat2 = Catalog.Load(paths);
         Ok(!cat2.Repos.Any(x => x.Url == "https://new.invalid/index.json") && cat2.Versions("com.test.fresh").Count == 0, "taken out");
         Ok(!File.Exists(Path.Combine(paths.ListingsFolder, Listings.FileFor("https://new.invalid/index.json"))), "its list file removed");
+
+        // Haetae's own listing is built in: there before anything is fetched (no problem shown), its packages once its list is here
+        var hb = cat2.Repos.Where(x => x.Builtin).ToList();
+        Ok(hb.Count == 1 && hb[0].Url == Haetae.VpmManifest.HaetaeListing && hb[0].Problems.Count == 0 && !hb[0].Own, "Haetae's listing built in, quiet until fetched");
+        var hf = new Fake(); hf.Add(Catalog.HaetaePackage, "0.1.0", Pkg(Catalog.HaetaePackage, "0.1.0"));
+        Directory.CreateDirectory(paths.ListingsFolder);
+        File.WriteAllText(Path.Combine(paths.ListingsFolder, Listings.FileFor(Haetae.VpmManifest.HaetaeListing)), hf.Listing("dev.rerac.haetae.vpm"));
+        var cat3 = Catalog.Load(paths);
+        Ok(cat3.Versions(Catalog.HaetaePackage).Count == 1 && cat3.Versions(Catalog.HaetaePackage)[0].Repo.Builtin, "Haetae offered from the built-in listing");
+        // added by the user too: only once, as theirs
+        OwnRepos.Add(paths, Haetae.VpmManifest.HaetaeListing, "Project Haetae", System.Text.Encoding.UTF8.GetBytes(hf.Listing("dev.rerac.haetae.vpm")));
+        var cat4 = Catalog.Load(paths);
+        Ok(cat4.Repos.Count(x => OwnRepos.Same(x.Url, Haetae.VpmManifest.HaetaeListing)) == 1 && !cat4.Repos.Any(x => x.Builtin), "not twice when the user added it");
     }
     static void Stop()
     {

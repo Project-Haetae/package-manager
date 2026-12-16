@@ -436,6 +436,13 @@ namespace HaetaePm
             { "Haetae의 이름(", "Haetaeの名前(" },
             { ")을 쓰는 패키지를 건너뛰었습니다. Haetae는 ", ")を使うパッケージをスキップしました。Haetaeは " },
             { "에서만 받습니다.", " からのみ受け取ります。" },
+            { "Haetae 공식 · 기본 포함", "Haetae公式・標準で搭載" },
+            { "Unity에도 Haetae 넣기", "UnityにもHaetaeを入れる" },
+            { ".unitypackage를 가져오기 전에 Unity 안에서 같은 방식으로 검사합니다.", ".unitypackageをインポートする前に、Unityの中でも同じ方法で検査します。" },
+            { "다시 보지 않기", "今後表示しない" },
+            { "Haetae 목록 받는 중", "Haetaeのリストを取得中" },
+            { "Haetae 목록을 받지 못했습니다", "Haetaeのリストを取得できませんでした" },
+            { "목록에 Haetae가 없습니다.", "リストにHaetaeがありません。" },
         };
     }
 }

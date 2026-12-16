@@ -32,6 +32,8 @@ namespace HaetaePm
         public bool VrchatOfficial;
         /// <summary>Added in this app (repos.tsv), so it can be taken out here; VCC's are VCC's to change.</summary>
         public bool Own;
+        /// <summary>Haetae's own listing, built into this app (unless VCC or the user already added it); not taken out here.</summary>
+        public bool Builtin;
         /// <summary>Package folders on this computer, not a listing.</summary>
         public bool Local;
         public DateTime? ListingTime;
@@ -109,6 +111,10 @@ namespace HaetaePm
 
         public PackageVersion Latest(string name, bool prerelease = false) => Versions(name).FirstOrDefault(p => prerelease || !p.Version.IsPrerelease);
 
+        public const string HaetaeRepoName = "Project Haetae";
+        /// <summary>The Unity package of Haetae itself.</summary>
+        public const string HaetaePackage = "dev.rerac.haetae";
+
         public static Catalog Load(AppPaths paths)
         {
             var cat = new Catalog();
@@ -127,6 +133,14 @@ namespace HaetaePm
                 if (cat.Repos.Any(r => OwnRepos.Same(r.Url, own.Url))) continue;
                 cat.AddListing(null, own.Name, own.Url, false, paths);
                 cat.Repos[cat.Repos.Count - 1].Own = true;
+            }
+            // Haetae's own listing, built in like VRChat's (read from our refreshed copy; nothing is fetched here)
+            if (!cat.Repos.Any(r => OwnRepos.Same(r.Url, Haetae.VpmManifest.HaetaeListing)))
+            {
+                cat.AddListing(null, HaetaeRepoName, Haetae.VpmManifest.HaetaeListing, false, paths);
+                var h = cat.Repos[cat.Repos.Count - 1];
+                h.Builtin = true;
+                if (h.ListingPath == null) h.Problems.Clear();   // not fetched yet: that is not a problem to show
             }
             // package folders on this computer
             var local = LocalPackages.List(paths);

@@ -555,6 +555,11 @@ namespace HaetaePm.App
                     .OrderBy(v => v.Title.TrimStart('[', '('), StringComparer.CurrentCultureIgnoreCase)
                     .ToList();
                 resultCount.Text = q.Length > 0 ? "'" + q + L.T("' 검색 결과 ") + rows.Count + L.T("개") : L.T("설치할 수 있는 패키지 ") + rows.Count + L.T("개");
+                if (q.Length == 0 && SuggestHaetae(p))
+                {
+                    list.Children.Add(HaetaeSuggestion(p));
+                    list.Children.Add(Divider());
+                }
                 if (rows.Count == 0) { list.Children.Add(Empty(q.Length > 0 ? L.T("찾는 패키지가 없습니다") : L.T("추가할 수 있는 패키지가 없습니다"), q.Length > 0 ? L.T("다른 이름으로 찾아 보거나, 저장소 목록을 새로 고쳐 보세요.") : "")); return; }
                 for (int i = 0; i < rows.Count && i < addShown; i++)
                 {
@@ -571,6 +576,72 @@ namespace HaetaePm.App
                     list.Children.Add(more);
                 }
             }
+        }
+
+        // ---- Haetae for Unity: one line at the top of '추가하기' while a project does not have it
+
+        string HaetaeOffFile => Path.Combine(paths.DataFolder, "suggest-haetae-off");
+
+        bool SuggestHaetae(ProjectState p) =>
+            p.Exists && !p.Installed.ContainsKey(Catalog.HaetaePackage) && !p.Installed.ContainsKey("com.haetae.editor") && !File.Exists(HaetaeOffFile);
+
+        Control HaetaeSuggestion(ProjectState p)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Background = Ui.Shade };
+            var logo = Ui.Logo(26, Ui.Ink, 6);
+            logo.Margin = new Thickness(12, 10, 12, 10);
+            g.Children.Add(logo);
+            var col = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 12, 8) };
+            col.Children.Add(Ui.Text(L.T("Unity에도 Haetae 넣기"), bold: true));
+            col.Children.Add(Ui.Text(L.T(".unitypackage를 가져오기 전에 Unity 안에서 같은 방식으로 검사합니다."), "sub", wrap: true));
+            Grid.SetColumn(col, 1);
+            g.Children.Add(col);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            var off = Ui.Button(L.T("다시 보지 않기"), "link");
+            off.Click += (_, _) =>
+            {
+                try { Directory.CreateDirectory(paths.DataFolder); File.WriteAllText(HaetaeOffFile, ""); } catch (Exception) { }
+                FillList();
+            };
+            right.Children.Add(off);
+            var add = Ui.Button(L.T("추가"), "primary small");
+            add.IsEnabled = !busy;
+            add.Click += async (_, _) => await AddHaetae();
+            right.Children.Add(add);
+            Grid.SetColumn(right, 2);
+            g.Children.Add(right);
+            return g;
+        }
+
+        /// <summary>Installs Haetae through the usual review. Its listing is fetched first if this app has not got it yet (only that one).</summary>
+        async Task AddHaetae()
+        {
+            if (busy || overlay.Asking) return;
+            if (Offered(Catalog.HaetaePackage).Count == 0)
+            {
+                var repo = cat.Repos.FirstOrDefault(r => OwnRepos.Same(r.Url, Haetae.VpmManifest.HaetaeListing));
+                if (repo == null) return;
+                busy = true;
+                bool stopped = false;
+                try
+                {
+                    using var stop = new CancellationTokenSource();
+                    overlay.Progress(L.T("Haetae 목록 받는 중"), Haetae.VpmManifest.HaetaeListing, stop.Cancel);
+                    await Stoppable(() => { Listings.Refresh(paths, new[] { repo }, null, null, stop.Token); return true; }, stop.Token);
+                    overlay.Close(1);
+                }
+                catch (OperationCanceledException) { stopped = true; }
+                finally { if (!overlay.Asking) overlay.Close(0); busy = false; }
+                var why = repo.Problems.LastOrDefault();   // a failed fetch is noted on this repository object, before the reload replaces it
+                await LoadAll(current?.Path);
+                if (stopped) return;
+                if (Offered(Catalog.HaetaePackage).Count == 0)
+                {
+                    await Dialogs.Message(overlay, L.T("Haetae 목록을 받지 못했습니다"), new[] { why ?? L.T("목록에 Haetae가 없습니다.") });
+                    return;
+                }
+            }
+            await Install(new Dictionary<string, SemVer>(StringComparer.Ordinal) { [Catalog.HaetaePackage] = null });
         }
 
         /// <summary>A repository without a name shows as its host, not a long URL.</summary>
@@ -826,6 +897,7 @@ namespace HaetaePm.App
                 t.Children.Add(Ui.Text(RepoName(r), bold: true));
                 if (r.VrchatOfficial) t.Children.Add(Ui.Text(L.T("VRChat 공식"), fg: Ui.Good, size: 12));
                 else if (r.Official) t.Children.Add(Ui.Text(L.T("VRChat 큐레이션"), "sub"));
+                else if (r.Builtin) t.Children.Add(Ui.Text(L.T("Haetae 공식 · 기본 포함"), "sub"));
                 else if (!r.Local) t.Children.Add(Ui.Text(r.Own ? L.T("이 앱에서 추가") : "VCC", "faint"));
                 col.Children.Add(t);
                 var host = Ui.Host(r.Url);
