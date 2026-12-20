@@ -1148,7 +1148,7 @@ namespace HaetaePm.App
             {
                 using var stop = new CancellationTokenSource();
                 overlay.Progress(L.T("받아서 검사하는 중"), L.T("받은 파일은 디스크에 쓰지 않고 메모리에서만 검사합니다."), stop.Cancel);
-                var o = Watched(new InstallOptions { Paths = paths, Cancel = stop.Token });
+                var o = Watched(new InstallOptions { Paths = paths, Cancel = stop.Token, ProjectPath = p.Path });
                 List<Checked> files;
                 try { files = await Stoppable(() => Installer.Prepare(plan, o), stop.Token); }
                 catch (OperationCanceledException) { Toast(L.T("받기를 멈췄습니다. 프로젝트는 바뀌지 않았습니다.")); return; }
@@ -1176,7 +1176,7 @@ namespace HaetaePm.App
                     files = again.Steps.Select(s =>
                     {
                         var c = seen[s.Package.Name + "@" + s.Package.Version];
-                        return new Checked { Step = s, Zip = c.Zip, Sha = c.Sha, Report = c.Report, Error = c.Error };
+                        return new Checked { Step = s, Zip = c.Zip, Sha = c.Sha, Report = c.Report, Error = c.Error, ComparedWith = c.ComparedWith, NewSince = c.NewSince };
                     }).ToList();
                 }
                 if (answer == 0) return;

@@ -312,6 +312,21 @@ namespace HaetaePm.App
             wrap.Children.Add(holder);
             return wrap;
         }
+        /// <summary>
+        /// For an update: what it adds compared with the installed version. A trusted package turned bad shows up here
+        /// first, so new capabilities are named in their grade's colour; nothing new is one quiet line.
+        /// </summary>
+        static Control NewSince(Checked f)
+        {
+            if (f.ComparedWith == null || f.NewSince == null || f.Error != null) return null;
+            var named = f.NewSince.Where(kv => Ui.Noun.ContainsKey(kv.Key)).ToList();
+            if (named.Count == 0)
+                return Ui.Text(f.ComparedWith + L.T("과(와) 비교: 새로 생긴 위험·주의 기능 없음"), "faint");
+            var worst = named[0].Value;
+            return Ui.Text(f.ComparedWith + L.T("에 없던 기능: ") + string.Join(", ", named.Select(kv => Ui.Noun[kv.Key] + " (" + Ui.SevWord(kv.Value) + ")")),
+                fg: Ui.SevBrush(worst), wrap: true);
+        }
+
         static Control Row(Checked f, Action leaveOut = null)
         {
             var pv = f.Step.Package;
@@ -340,6 +355,8 @@ namespace HaetaePm.App
                 : Ui.Text(Ui.Headline(f.Report), fg: official ? Ui.Sub : f.Verdict >= Severity.Medium ? Ui.SevBrush(f.Verdict) : Ui.Sub, wrap: true));
             // where the file came from: the cache, or the listing's host in ASCII so a look-alike name can't pass
             if (f.Report != null && !official) body.Children.Add(ReportView.Source(f));
+            var added = NewSince(f);
+            if (added != null) body.Children.Add(added);
 
             if (f.Report != null) body.Children.Add(Flagged(f.Report, official));
             Grid.SetColumn(body, 1);

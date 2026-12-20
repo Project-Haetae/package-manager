@@ -18,6 +18,10 @@ namespace HaetaePm
         public ScanReport Report;
         public string Error;
         public Severity Verdict => Error != null ? Severity.High : Report.Overall;
+        /// <summary>For an update: the installed version it was compared with (null: not compared).</summary>
+        public SemVer ComparedWith;
+        /// <summary>For an update: capabilities that are new or graded higher than in the installed version. Worst first.</summary>
+        public List<KeyValuePair<Category, Severity>> NewSince;
 
         /// <summary>
         /// From VRChat's own SDK listing, and the very file that listing names (its hash matches; no pin says otherwise).
@@ -36,6 +40,8 @@ namespace HaetaePm
     public sealed class InstallOptions
     {
         public AppPaths Paths = new AppPaths();
+        /// <summary>The project being changed: an update is compared with the version installed there. Null: no comparison.</summary>
+        public string ProjectPath;
         /// <summary>Tests replace the network with this. Null: Haetae's fetcher (VCC's cache first, then https).</summary>
         public Func<PackageVersion, VpmFetch.Got> Fetch;
         public Action<string> Progress;
@@ -91,6 +97,7 @@ namespace HaetaePm
                         c.Report.PackageFindings.Insert(0, new Finding { RuleId = "pm.local", Severity = Severity.Info, Category = Category.Other,
                             Title = L.T("내 컴퓨터의 폴더"), Detail = L.T("이 컴퓨터의 폴더를 메모리에서 묶어서 검사했습니다.\n") + pv.LocalFolder });
                         if (!c.Report.IsVpm) c.Error = L.T("VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).");
+                        Compare(c, o, progress);
                         continue;
                     }
                     progress(pv.Title + " " + pv.Version + L.T(" 받아서 검사하는 중…"));
@@ -108,11 +115,19 @@ namespace HaetaePm
                             Detail = L.T("이 버전은 전에 다른 파일로 설치되었습니다. 배포한 쪽이 같은 버전 번호로 파일을 바꿨거나, 누군가 중간에서 파일을 바꿨을 수 있습니다.\n전에 본 해시: ") + known + L.T("\n지금 파일: ") + c.Sha,
                         });
                     if (!c.Report.IsVpm) c.Error = L.T("VPM 패키지 형식이 아닙니다 (package.json을 찾지 못함).");
+                    Compare(c, o, progress);
                 }
                 catch (Exception) when (o.Cancel.IsCancellationRequested) { throw new OperationCanceledException(o.Cancel); }
                 catch (Exception e) { c.Error = e.Message; }
             }
             return list;
+        }
+
+        static void Compare(Checked c, InstallOptions o, Action<string> progress)
+        {
+            if (o.ProjectPath == null || c.Step.Replaces?.Version == null || c.Step.Replaces.MissingFolder || c.Error != null) return;
+            progress(c.Step.Package.Title + L.T(": 설치된 ") + c.Step.Replaces.Version + L.T("과(와) 비교하는 중…"));
+            UpdateDiff.Fill(c, o.ProjectPath, o.Cancel);
         }
 
         public static void Apply(ProjectState proj, Plan plan, List<Checked> files, InstallOptions o)
