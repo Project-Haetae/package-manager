@@ -43,6 +43,7 @@ namespace HaetaePm.App
         readonly StackPanel sideProjects = new StackPanel { Spacing = 2 };
         readonly Button reposNav = Ui.Plain(null, L.T("저장소"));
         readonly Button settingsNav = Ui.Plain(null, L.T("설정"));
+        readonly Button updateLink = Ui.Button("", "link small");
         readonly Border main = new Border();
         readonly StackPanel list = new StackPanel();
         readonly TextBlock resultCount = Ui.Text("", "faint");
@@ -86,6 +87,10 @@ namespace HaetaePm.App
             DockPanel.SetDock(brandButton, Dock.Top); side.Children.Add(brandButton);
             DockPanel.SetDock(projHead, Dock.Top); side.Children.Add(projHead);
             var sideFoot = new StackPanel();
+            updateLink.IsVisible = false;
+            updateLink.Margin = new Thickness(12, 0, 12, 6);
+            updateLink.Click += (_, _) => OpenReleasePage();
+            sideFoot.Children.Add(updateLink);
             sideFoot.Children.Add(new Border { Height = 1, Background = Ui.Line });
             sideFoot.Children.Add(reposNav);
             sideFoot.Children.Add(settingsNav);
@@ -119,6 +124,7 @@ namespace HaetaePm.App
             Opened += async (_, _) =>
             {
                 await LoadAll();
+                _ = CheckAppUpdate();
                 // the first start explains what this app does and doesn't; a mark in our folder keeps it to once
                 var seen = Path.Combine(paths.DataFolder, "intro-seen.txt");
                 if (!File.Exists(seen))
@@ -1037,6 +1043,25 @@ namespace HaetaePm.App
             if (locRows.Count == 0) locRows.Add(Row(L.T("추가한 패키지 폴더가 없습니다"), null, null, null));
             content.Children.Add(Rows(locRows));
 
+            // this app's own updates
+            var mine = AppUpdate.Current(typeof(MainWindow).Assembly);
+            content.Children.Add(Section(L.T("이 앱의 새 버전"), null, null));
+            bool checking = AppUpdate.Enabled(paths);
+            var flip = Ui.Button(checking ? L.T("끄기") : L.T("켜기"), "link");
+            flip.Click += (_, _) =>
+            {
+                AppUpdate.SetEnabled(paths, !checking);
+                if (checking) updateLink.IsVisible = false; else _ = CheckAppUpdate();
+                RenderAll();
+            };
+            var open = Ui.Button(L.T("릴리스 페이지"), "link");
+            open.Click += (_, _) => OpenReleasePage();
+            content.Children.Add(Rows(new List<Control>
+            {
+                Row(L.T("새 버전 확인"), L.T("하루에 한 번 GitHub에서 최신 버전 번호만 확인합니다. 받거나 설치하지는 않습니다."), checking ? L.T("켜짐") : L.T("꺼짐"), flip),
+                Row(L.T("지금 버전"), mine != null ? "v" + mine : "?", null, open),
+            }));
+
             var dock = new DockPanel();
             DockPanel.SetDock(head, Dock.Top);
             dock.Children.Add(head);
@@ -1121,6 +1146,26 @@ namespace HaetaePm.App
         {
             status.Text = DateTime.Now.ToString("HH:mm") + "   " + text;
             Motion.In(status, 4, 220);
+        }
+
+        /// <summary>Once a day at most: is a newer release of this app out? Only shown as a link at the foot of the sidebar.</summary>
+        async Task CheckAppUpdate()
+        {
+            var p = paths;
+            var mine = AppUpdate.Current(typeof(MainWindow).Assembly);
+            SemVer newer = null;
+            try { newer = await Task.Run(() => AppUpdate.Check(p, mine)); } catch (Exception) { }
+            updateLink.IsVisible = newer != null;
+            if (newer == null) return;
+            updateLink.Content = Ui.Text(L.T("새 버전 ") + newer + L.T("이 나왔습니다"), fg: Ui.Good, size: 12);
+            ToolTip.SetTip(updateLink, L.T("릴리스 페이지를 브라우저에서 엽니다. 이 앱이 직접 받거나 설치하지는 않습니다."));
+        }
+
+        static void OpenReleasePage()
+        {
+            // a fixed https address only, never one read from the answer
+            try { Process.Start(new ProcessStartInfo { FileName = AppUpdate.Page, UseShellExecute = true }); }
+            catch (Exception) { }
         }
 
         static void OpenFolder(string path)

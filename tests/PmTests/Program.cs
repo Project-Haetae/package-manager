@@ -58,6 +58,7 @@ static class Program
         Run("settings: folders and hand-added editors", Settings);
         Run("local package folders: checked like a download", Local);
         Run("update: what it adds compared with the installed version", UpdateAdds);
+        Run("app update: newer release, once a day, quiet when off", AppUpdates);
         }
         finally
         {
@@ -110,6 +111,30 @@ static class Program
     /// compared with the copy installed in the project, and the new capabilities are named. 1.2.0 changes nothing
     /// risky compared with 1.1.0: nothing is listed. A new install is not compared at all.
     /// </summary>
+    static void AppUpdates()
+    {
+        Ok(AppUpdate.ParseLatest("[{\"tag_name\":\"v0.1.2\",\"prerelease\":true},{\"tag_name\":\"v0.2.0\",\"draft\":false,\"prerelease\":true},{\"tag_name\":\"v0.1.9\"}]")?.ToString() == "0.2.0", "the highest release's tag read");
+        Ok(AppUpdate.ParseLatest("[{\"tag_name\":\"v0.3.0-beta.1\"},{\"tag_name\":\"v0.9.0\",\"draft\":true},{\"tag_name\":\"v0.1.0\"}]")?.ToString() == "0.1.0", "pre-release versions and drafts not offered");
+        Ok(AppUpdate.ParseLatest("[{\"tag_name\":\"0.3.0\"}]") == null && AppUpdate.ParseLatest("not json") == null && AppUpdate.ParseLatest("{}") == null && AppUpdate.ParseLatest("[]") == null, "odd answers ignored");
+
+        var paths = new AppPaths { VccFolder = null, DataFolder = Path.Combine(root, "appupdate") };
+        int asked = 0;
+        string answer = "[{\"tag_name\":\"v0.2.0\"}]";
+        byte[] Get(string url) { asked++; Ok(url == AppUpdate.Api, "only the fixed address"); return System.Text.Encoding.UTF8.GetBytes(answer); }
+        var now = new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc);
+        var mine = SemVer.Parse("0.1.2");
+        Ok(AppUpdate.Check(paths, mine, Get, now)?.ToString() == "0.2.0", "a newer release found");
+        answer = "[{\"tag_name\":\"v0.9.0\"}]";
+        Ok(AppUpdate.Check(paths, mine, Get, now.AddHours(5))?.ToString() == "0.2.0" && asked == 1, "asked once a day; the kept answer used meanwhile");
+        Ok(AppUpdate.Check(paths, mine, Get, now.AddHours(25))?.ToString() == "0.9.0" && asked == 2, "asked again the next day");
+        Ok(AppUpdate.Check(paths, SemVer.Parse("0.9.0"), Get, now.AddHours(26)) == null, "same version: nothing to show");
+        Ok(AppUpdate.Check(paths, mine, _ => throw new IOException("offline"), now.AddHours(60))?.ToString() == "0.9.0", "offline: quiet, the last answer kept");
+        AppUpdate.SetEnabled(paths, false);
+        Ok(AppUpdate.Check(paths, mine, Get, now.AddDays(10)) == null && asked == 2, "turned off: never asks");
+        AppUpdate.SetEnabled(paths, true);
+        Ok(AppUpdate.Enabled(paths), "turned back on");
+    }
+
     static void UpdateAdds()
     {
         const string phoneHome =
